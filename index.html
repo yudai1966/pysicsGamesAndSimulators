@@ -1,0 +1,90 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
+    <title>オリジナル・ゲームセンター</title>
+    <script src="https://cdn.tailwindcss.com"></script>
+    <style>
+        body {
+            background-color: #f0fdf4; /* 優しい緑色の背景 */
+            font-family: 'Segoe UI', Tahoma, Geneva, Verdana, sans-serif;
+        }
+        .card:active {
+            transform: scale(0.95);
+        }
+    </style>
+</head>
+<body class="p-4 md:p-8 pb-20">
+
+    <div class="max-w-4xl mx-auto">
+        <!-- ヘッダー -->
+        <header class="text-center mb-8 mt-4">
+            <h1 class="text-3xl md:text-4xl font-black text-green-700 tracking-wider mb-2">🎮 わたしたちのゲームセンター 🎮</h1>
+            <p class="text-green-600 font-medium">あそびたいゲームをえらんでね！</p>
+        </header>
+
+        <!-- ゲームリスト（グリッド配置） -->
+        <div class="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4">
+
+            <!-- ゲーム1 -->
+            <a href="2dDrivingSimulator.html" class="card block bg-white rounded-2xl shadow-md border-b-4 border-blue-200 p-5 transition-transform hover:shadow-lg">
+                <div class="text-4xl mb-3">🚗</div>
+                <h2 class="text-xl font-bold text-gray-800 mb-1">リアルドライビング</h2>
+                <p class="text-sm text-gray-500">2D ドライビングシミュレーター</p>
+            </a>
+
+            <!-- ゲーム2 -->
+            <a href="2dWave2025.html" class="card block bg-white rounded-2xl shadow-md border-b-4 border-cyan-200 p-5 transition-transform hover:shadow-lg">
+                <div class="text-4xl mb-3">💧</div>
+                <h2 class="text-xl font-bold text-gray-800 mb-1">波のシミュレーション</h2>
+                <p class="text-sm text-gray-500">2D Wave Simulation (Relax Blue)</p>
+            </a>
+
+            <!-- ゲーム3 -->
+            <a href="engineSimulator2025.html" class="card block bg-white rounded-2xl shadow-md border-b-4 border-red-200 p-5 transition-transform hover:shadow-lg">
+                <div class="text-4xl mb-3">⚙️</div>
+                <h2 class="text-xl font-bold text-gray-800 mb-1">エンジン・リズム</h2>
+                <p class="text-sm text-gray-500">4サイクルエンジン・リズム (Easier)</p>
+            </a>
+
+            <!-- ゲーム4 -->
+            <a href="gaborMatch2025.html" class="card block bg-white rounded-2xl shadow-md border-b-4 border-purple-200 p-5 transition-transform hover:shadow-lg">
+                <div class="text-4xl mb-3">🧠</div>
+                <h2 class="text-xl font-bold text-gray-800 mb-1">ガボール・マッチ</h2>
+                <p class="text-sm text-gray-500">ガボールパッチ マッチング</p>
+            </a>
+
+            <!-- ゲーム5 -->
+            <a href="guitarApp202604.html" class="card block bg-white rounded-2xl shadow-md border-b-4 border-yellow-200 p-5 transition-transform hover:shadow-lg">
+                <div class="text-4xl mb-3">🎸</div>
+                <h2 class="text-xl font-bold text-gray-800 mb-1">Pocket Guitar</h2>
+                <p class="text-sm text-gray-500">スマホで弾けるポケットギター</p>
+            </a>
+
+            <!-- ゲーム6 -->
+            <a href="maxwellAkuma2025.html" class="card block bg-white rounded-2xl shadow-md border-b-4 border-gray-400 p-5 transition-transform hover:shadow-lg bg-gray-50">
+                <div class="text-4xl mb-3">👿</div>
+                <h2 class="text-xl font-bold text-gray-800 mb-1">マクスウェルの悪魔</h2>
+                <p class="text-sm text-gray-500">温度を分ける不思議な実験</p>
+            </a>
+
+            <!-- ゲーム7 -->
+            <a href="sevenPendulums2025.html" class="card block bg-white rounded-2xl shadow-md border-b-4 border-indigo-200 p-5 transition-transform hover:shadow-lg">
+                <div class="text-4xl mb-3">⚖️</div>
+                <h2 class="text-xl font-bold text-gray-800 mb-1">7重振り子</h2>
+                <p class="text-sm text-gray-500">7-Pendulum (Low Friction)</p>
+            </a>
+
+            <!-- ゲーム8 -->
+            <a href="wakuseiSimulator2025.html" class="card block bg-white rounded-2xl shadow-md border-b-4 border-orange-200 p-5 transition-transform hover:shadow-lg">
+                <div class="text-4xl mb-3">🌌</div>
+                <h2 class="text-xl font-bold text-gray-800 mb-1">太陽系シミュレーション</h2>
+                <p class="text-sm text-gray-500">Solar System Gravity (RK4)</p>
+            </a>
+
+        </div>
+    </div>
+
+</body>
+</html>

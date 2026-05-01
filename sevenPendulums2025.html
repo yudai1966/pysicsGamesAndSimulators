@@ -1,0 +1,415 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
+    <title>7-Pendulum (Low Friction)</title>
+    <style>
+        body { 
+            margin: 0; 
+            background: #000; 
+            color: #fff; 
+            font-family: monospace; 
+            overflow: hidden; 
+            touch-action: none;
+        }
+        canvas { display: block; }
+        
+        #ui-layer {
+            position: absolute;
+            top: 0;
+            left: 0;
+            width: 100%;
+            height: 100%;
+            pointer-events: none;
+            display: flex;
+            flex-direction: column;
+            justify-content: space-between;
+        }
+
+        #debug-console {
+            background: rgba(50, 0, 0, 0.9);
+            color: #ffaaaa;
+            padding: 10px;
+            font-size: 11px;
+            white-space: pre-wrap;
+            display: none;
+            pointer-events: auto;
+            max-height: 100px;
+            overflow-y: auto;
+            border-bottom: 2px solid red;
+        }
+        
+        #header {
+            padding: 15px;
+            background: linear-gradient(to bottom, rgba(0,0,0,0.8), rgba(0,0,0,0));
+            display: flex;
+            justify-content: space-between;
+            text-shadow: 0 0 5px #000;
+        }
+        
+        #controls {
+            padding: 30px;
+            text-align: center;
+            pointer-events: auto;
+        }
+
+        button {
+            background: rgba(255, 255, 255, 0.1);
+            color: #fff;
+            border: 1px solid rgba(255,255,255,0.4);
+            padding: 15px 50px;
+            border-radius: 50px;
+            font-size: 16px;
+            font-weight: bold;
+            cursor: pointer;
+            backdrop-filter: blur(5px);
+            transition: all 0.2s;
+        }
+        button:hover { background: rgba(255, 255, 255, 0.25); transform: scale(1.05); }
+        button:active { transform: scale(0.95); }
+    </style>
+</head>
+<body>
+
+<div id="ui-layer">
+    <div id="debug-console"></div>
+    <div id="header">
+        <div>N=7 (Low Friction) <span id="status" style="color:yellow">Loading...</span></div>
+        <div>FPS: <span id="fps">--</span></div>
+    </div>
+    <div id="controls">
+        <button id="btn-reset">RANDOM RESET</button>
+    </div>
+</div>
+
+<canvas id="cvs"></canvas>
+
+<script>
+// --- エラーハンドリング ---
+const debugConsole = document.getElementById('debug-console');
+const statusEl = document.getElementById('status');
+
+function showError(msg) {
+    statusEl.innerText = "ERROR";
+    statusEl.style.color = "red";
+    debugConsole.style.display = "block";
+    debugConsole.textContent = ">> " + msg + "\n" + debugConsole.textContent;
+    console.error(msg);
+}
+
+window.onerror = function(msg, source, lineno, colno, error) {
+    showError(`${msg} (Line: ${lineno})`);
+    return false;
+};
+
+try {
+    // --- 設定 ---
+    const N = 7; // 7重振り子
+    const G = 9.81;
+    const SUBSTEPS = 10; // 計算精度重視
+    const FORCE_POWER = 120.0; 
+    const FRICTION = 0.005; // 減衰を極限まで弱くしました (0.08 -> 0.005)
+
+    // --- 変数 ---
+    const canvas = document.getElementById('cvs');
+    const ctx = canvas.getContext('2d', { alpha: false });
+    const fpsEl = document.getElementById('fps');
+    
+    let width, height, cx, cy;
+    let pixelL = 30; // 描画上のロッド長 (自動調整)
+    const physL = 1.0; // 物理計算上のロッド長 (固定)
+
+    // 状態: [θ1..θN, ω1..ωN]
+    let state = new Float64Array(2 * N);
+    let masses = new Float64Array(N).fill(2.0); // 質量
+    let massSums = new Float64Array(N);
+
+    let mouse = { x: 0, y: 0, isDown: false };
+    let trails = Array.from({length: N}, () => []);
+
+    // --- 初期化 ---
+    function init() {
+        window.addEventListener('resize', onResize);
+        document.getElementById('btn-reset').addEventListener('click', resetSim);
+        
+        // 質量累積和計算
+        for(let i=0; i<N; i++) {
+            let s = 0;
+            for(let k=i; k<N; k++) s += masses[k];
+            massSums[i] = s;
+        }
+
+        setupInput();
+        onResize();
+        resetSim();
+        
+        statusEl.innerText = "Running";
+        statusEl.style.color = "#0f0";
+        
+        loop();
+    }
+
+    function onResize() {
+        width = window.innerWidth;
+        height = window.innerHeight;
+        canvas.width = width;
+        canvas.height = height;
+        cx = width / 2;
+        cy = height * 0.2; // 7本あるので支点はかなり上に
+
+        // 7本が一直線になっても画面の65%に収まるサイズに調整
+        const minDim = Math.min(width, height);
+        pixelL = (minDim * 0.65) / N; 
+        if (pixelL < 15) pixelL = 15; // 極端に小さくならないように
+    }
+
+    function resetSim() {
+        trails.forEach(t => t.length = 0);
+        for(let i=0; i<N; i++) {
+            // 真下付近でランダム
+            state[i] = Math.PI + (Math.random() - 0.5) * 1.5; // 初期状態も少し大胆に
+            state[i+N] = 0;
+        }
+    }
+
+    function setupInput() {
+        const update = (e) => {
+            const r = canvas.getBoundingClientRect();
+            const cX = e.touches ? e.touches[0].clientX : e.clientX;
+            const cY = e.touches ? e.touches[0].clientY : e.clientY;
+            mouse.x = cX - r.left;
+            mouse.y = cY - r.top;
+        };
+        const start = (e) => { mouse.isDown = true; update(e); };
+        const end = () => { mouse.isDown = false; };
+        
+        canvas.addEventListener('mousedown', start);
+        window.addEventListener('mousemove', e => { if(mouse.isDown) update(e); });
+        window.addEventListener('mouseup', end);
+        
+        canvas.addEventListener('touchstart', e => { e.preventDefault(); start(e); }, {passive:false});
+        canvas.addEventListener('touchmove', e => { e.preventDefault(); if(mouse.isDown) update(e); }, {passive:false});
+        window.addEventListener('touchend', end);
+    }
+
+    // --- 物理ソルバー (Gaussian Elimination) ---
+    function getAccelerations(s) {
+        const theta = s.subarray(0, N);
+        const omega = s.subarray(N, 2 * N);
+        
+        const A = new Float64Array(N * N);
+        const b = new Float64Array(N);
+
+        // マウス外力 (先端を引く)
+        let mouseTorque = 0;
+        if (mouse.isDown) {
+            let tx = 0, ty = 0;
+            for(let i=0; i<N; i++) {
+                tx += pixelL * Math.sin(theta[i]);
+                ty += pixelL * Math.cos(theta[i]);
+            }
+            const dx = (mouse.x - cx) - tx;
+            const dy = (mouse.y - cy) - ty;
+            
+            // ピクセル空間での距離を物理空間のトルクに変換
+            mouseTorque = (dx * Math.cos(theta[N-1]) - dy * Math.sin(theta[N-1])) * FORCE_POWER / pixelL;
+        }
+
+        for (let i = 0; i < N; i++) {
+            for (let j = 0; j < N; j++) {
+                const Mij = massSums[Math.max(i, j)];
+                let val = Mij * physL * physL * Math.cos(theta[i] - theta[j]);
+                if (i === j) val += 1e-3; // 正則化
+                A[i * N + j] = val;
+            }
+
+            let rhs = -massSums[i] * G * physL * Math.sin(theta[i]);
+            for (let j = 0; j < N; j++) {
+                const Mij = massSums[Math.max(i, j)];
+                rhs -= Mij * physL * physL * omega[j] * omega[j] * Math.sin(theta[i] - theta[j]);
+            }
+            // 減衰項を係数倍で調整
+            rhs -= FRICTION * omega[i] * 5.0; 
+            if (i === N-1) rhs += mouseTorque;
+            
+            b[i] = rhs;
+        }
+
+        return solveLinear(A, b);
+    }
+
+    function solveLinear(A, b) {
+        const n = N;
+        // ピボット選択付きガウス消去法
+        for (let i = 0; i < n; i++) {
+            let maxEl = Math.abs(A[i*n+i]);
+            let maxRow = i;
+            for (let k = i+1; k < n; k++) {
+                if (Math.abs(A[k*n+i]) > maxEl) {
+                    maxEl = Math.abs(A[k*n+i]);
+                    maxRow = k;
+                }
+            }
+
+            if (maxRow !== i) {
+                for (let k=i; k<n; k++) { 
+                    const tmp = A[maxRow*n+k]; A[maxRow*n+k] = A[i*n+k]; A[i*n+k] = tmp; 
+                }
+                const tmp = b[maxRow]; b[maxRow] = b[i]; b[i] = tmp;
+            }
+
+            if (Math.abs(A[i*n+i]) < 1e-10) A[i*n+i] = 1e-10; 
+
+            for (let k=i+1; k<n; k++) {
+                const c = -A[k*n+i] / A[i*n+i];
+                b[k] += c*b[i];
+                for (let j=i; j<n; j++) {
+                    if (i===j) A[k*n+j]=0; else A[k*n+j]+=c*A[i*n+j];
+                }
+            }
+        }
+
+        const x = new Float64Array(n);
+        for (let i=n-1; i>=0; i--) {
+            let sum=0; for (let j=i+1; j<n; j++) sum+=A[i*n+j]*x[j];
+            x[i]=(b[i]-sum)/A[i*n+i];
+        }
+        return x;
+    }
+
+    function rk4(s, dt) {
+        const n = 2*N;
+        const k1_v = getAccelerations(s);
+        const k1_p = s.subarray(N, n);
+
+        const s2 = new Float64Array(n);
+        for(let i=0; i<N; i++) { s2[i]=s[i]+k1_p[i]*dt*0.5; s2[i+N]=s[i+N]+k1_v[i]*dt*0.5; }
+        const k2_v = getAccelerations(s2);
+        const k2_p = s2.subarray(N, n);
+
+        const s3 = new Float64Array(n);
+        for(let i=0; i<N; i++) { s3[i]=s[i]+k2_p[i]*dt*0.5; s3[i+N]=s[i+N]+k2_v[i]*dt*0.5; }
+        const k3_v = getAccelerations(s3);
+        const k3_p = s3.subarray(N, n);
+
+        const s4 = new Float64Array(n);
+        for(let i=0; i<N; i++) { s4[i]=s[i]+k3_p[i]*dt; s4[i+N]=s[i+N]+k3_v[i]*dt; }
+        const k4_v = getAccelerations(s4);
+        const k4_p = s4.subarray(N, n);
+
+        const next = new Float64Array(n);
+        for(let i=0; i<N; i++) {
+            next[i] = s[i] + (k1_p[i]+2*k2_p[i]+2*k3_p[i]+k4_p[i])*dt/6;
+            next[i+N] = s[i+N] + (k1_v[i]+2*k2_v[i]+2*k3_v[i]+k4_v[i])*dt/6;
+        }
+        return next;
+    }
+
+    // --- メインループ ---
+    let lastTime = 0;
+    function loop(time) {
+        requestAnimationFrame(loop);
+        
+        // FPS
+        if(time && lastTime) {
+            const fps = Math.round(1000 / (time - lastTime));
+            if(time % 500 < 20) fpsEl.innerText = fps;
+        }
+        lastTime = time;
+
+        const dt = 0.016 / SUBSTEPS;
+
+        for(let i=0; i<SUBSTEPS; i++) {
+            const next = rk4(state, dt);
+            
+            // NaNガード & 速度制限
+            if(Number.isNaN(next[0]) || Math.abs(next[N]) > 150) {
+                showError("Instability detected. Auto-resetting.");
+                resetSim();
+                return;
+            }
+            state = next;
+        }
+
+        draw();
+    }
+
+    function draw() {
+        ctx.fillStyle = "rgba(0,0,0,0.3)";
+        ctx.fillRect(0, 0, width, height);
+        
+        ctx.save();
+        ctx.translate(cx, cy);
+
+        // 座標計算
+        let x=0, y=0;
+        const coords = [];
+        for(let i=0; i<N; i++) {
+            x += pixelL * Math.sin(state[i]);
+            y += pixelL * Math.cos(state[i]);
+            coords.push({x, y});
+        }
+
+        // 軌跡更新
+        for(let i=0; i<N; i++) {
+            trails[i].push(coords[i]);
+            if(trails[i].length > 200) trails[i].shift(); // 軌跡を少し長く
+        }
+
+        // 軌跡描画
+        ctx.lineJoin = "round";
+        for(let i=0; i<N; i++) {
+            if(trails[i].length < 2) continue;
+            ctx.beginPath();
+            ctx.moveTo(trails[i][0].x, trails[i][0].y);
+            for(let k=1; k<trails[i].length; k++) ctx.lineTo(trails[i][k].x, trails[i][k].y);
+            
+            const hue = (i * 360/N + Date.now()/15) % 360;
+            ctx.strokeStyle = `hsla(${hue}, 85%, 60%, 0.6)`;
+            ctx.lineWidth = 3;
+            ctx.stroke();
+        }
+
+        // ロッド
+        ctx.beginPath();
+        ctx.strokeStyle = "rgba(255,255,255,0.4)";
+        ctx.lineWidth = 1.5;
+        ctx.moveTo(0, 0);
+        for(let i=0; i<N; i++) ctx.lineTo(coords[i].x, coords[i].y);
+        ctx.stroke();
+
+        // 質点
+        for(let i=0; i<N; i++) {
+            ctx.fillStyle = "#fff";
+            ctx.beginPath();
+            ctx.arc(coords[i].x, coords[i].y, 4, 0, Math.PI*2);
+            ctx.fill();
+        }
+
+        // マウスガイド
+        if(mouse.isDown) {
+            const tip = coords[N-1];
+            const mx = mouse.x - cx;
+            const my = mouse.y - cy;
+            ctx.beginPath();
+            ctx.strokeStyle = "rgba(255,0,0,0.6)";
+            ctx.setLineDash([5,5]);
+            ctx.moveTo(tip.x, tip.y);
+            ctx.lineTo(mx, my);
+            ctx.stroke();
+            ctx.setLineDash([]);
+            ctx.fillStyle="red"; ctx.beginPath(); ctx.arc(mx, my, 5, 0, Math.PI*2); ctx.fill();
+        }
+
+        ctx.restore();
+    }
+
+    init();
+
+} catch (e) {
+    showError("INIT FAILED: " + e.message);
+}
+</script>
+</body>
+</html>

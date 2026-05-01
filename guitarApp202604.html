@@ -1,0 +1,412 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+  <meta charset="UTF-8">
+  <!-- スマホでの拡大縮小や不要なスクロールを防ぐ設定 -->
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
+  <title>Pocket Guitar</title>
+
+  <!-- Tailwind CSS (スタイリング用) -->
+  <script src="https://cdn.tailwindcss.com"></script>
+
+  <!-- React & ReactDOM -->
+  <script src="https://unpkg.com/react@18/umd/react.production.min.js"></script>
+  <script src="https://unpkg.com/react-dom@18/umd/react-dom.production.min.js"></script>
+  
+  <!-- Babel (ブラウザ上でJSXを変換するため) -->
+  <script src="https://unpkg.com/@babel/standalone/babel.min.js"></script>
+
+  <style>
+    /* 全体的なスクロールとタッチ動作の無効化（アプリっぽくするため） */
+    body {
+      margin: 0;
+      padding: 0;
+      overflow: hidden;
+      touch-action: none; /* スワイプやピンチズームを無効化 */
+      overscroll-behavior: none; /* 引っ張って更新などを無効化 */
+      -webkit-user-select: none; /* テキスト選択を無効化 */
+      user-select: none;
+    }
+
+    /* 弦の振動アニメーション */
+    @keyframes vibrate {
+      0% { transform: translateX(0); }
+      25% { transform: translateX(-3px); }
+      50% { transform: translateX(3px); }
+      75% { transform: translateX(-1px); }
+      100% { transform: translateX(0); }
+    }
+    .animate-vibrate {
+      animation: vibrate 0.1s linear infinite;
+    }
+  </style>
+</head>
+<body class="bg-gray-900 text-white">
+
+  <!-- Reactアプリの描画先 -->
+  <div id="root"></div>
+
+  <!-- Reactのコード本体 -->
+  <script type="text/babel">
+    const { useState, useEffect, useRef, useCallback } = React;
+
+    // --- アイコンコンポーネント (lucide-reactの代わり) ---
+    const MusicIcon = () => (
+      <svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" className="text-yellow-400">
+        <path d="M9 18V5l12-2v13"></path>
+        <circle cx="6" cy="18" r="3"></circle>
+        <circle cx="18" cy="16" r="3"></circle>
+      </svg>
+    );
+
+    const VolumeIcon = () => (
+      <svg xmlns="http://www.w3.org/2000/svg" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
+        <polygon points="11 5 6 9 2 9 2 15 6 15 11 19 11 5"></polygon>
+        <path d="M15.54 8.46a5 5 0 0 1 0 7.07"></path>
+        <path d="M19.07 4.93a10 10 0 0 1 0 14.14"></path>
+      </svg>
+    );
+
+    // --- 定数・音楽理論データ ---
+    const OPEN_STRINGS = [40, 45, 50, 55, 59, 64];
+
+    const CHORD_SHAPES = {
+      // Major Shapes
+      C:  { base: [0, 3, 2, 0, 1, 0] },
+      D:  { base: [2, 0, 0, 2, 3, 2] },
+      E:  { base: [0, 2, 2, 1, 0, 0] },
+      F:  { base: [1, 3, 3, 2, 1, 1] }, 
+      G:  { base: [3, 2, 0, 0, 0, 3] },
+      A:  { base: [0, 0, 2, 2, 2, 0] },
+      B:  { base: [2, 2, 4, 4, 4, 2] },
+
+      // Minor Shapes
+      Cm: { base: [3, 3, 5, 5, 4, 3] },
+      Dm: { base: [1, 0, 0, 2, 3, 1] },
+      Em: { base: [0, 2, 2, 0, 0, 0] },
+      Fm: { base: [1, 3, 3, 1, 1, 1] },
+      Gm: { base: [3, 5, 5, 3, 3, 3] },
+      Am: { base: [0, 0, 2, 2, 1, 0] },
+      Bm: { base: [2, 2, 4, 4, 3, 2] },
+    };
+
+    const midiToFreq = (note) => 440 * Math.pow(2, (note - 69) / 12);
+
+    const ROOT_NOTES = ['C', 'D', 'E', 'F', 'G', 'A', 'B'];
+    const SHARPABLE_NOTES = ['C', 'D', 'F', 'G', 'A'];
+
+    // --- メインコンポーネント ---
+    function GuitarApp() {
+      const [selectedRoot, setSelectedRoot] = useState('C');
+      
+      const [chordMemory, setChordMemory] = useState(() => {
+        const memory = {};
+        ROOT_NOTES.forEach(note => {
+          memory[note] = { minor: false, seventh: false };
+          if (SHARPABLE_NOTES.includes(note)) {
+            memory[note + '#'] = { minor: false, seventh: false };
+          }
+        });
+        return memory;
+      });
+
+      const [isMinor, setIsMinor] = useState(false);
+      const [isSeventh, setIsSeventh] = useState(false);
+      const [vibratingStrings, setVibratingStrings] = useState([false, false, false, false, false, false]);
+      
+      const audioCtxRef = useRef(null);
+      const stringRefs = useRef([]); 
+      const prevTouchRef = useRef(null); 
+
+      const ensureAudioContext = useCallback(() => {
+        if (!audioCtxRef.current) {
+          const AudioContext = window.AudioContext || window.webkitAudioContext;
+          audioCtxRef.current = new AudioContext();
+        }
+        if (audioCtxRef.current.state === 'suspended') {
+          audioCtxRef.current.resume();
+        }
+      }, []);
+
+      const playTone = useCallback((frequency, stringIndex) => {
+        ensureAudioContext();
+        
+        if (!audioCtxRef.current) return;
+        const ctx = audioCtxRef.current;
+        const now = ctx.currentTime;
+
+        const osc = ctx.createOscillator();
+        osc.type = 'sawtooth'; 
+        osc.frequency.setValueAtTime(frequency, now);
+
+        const filter = ctx.createBiquadFilter();
+        filter.type = 'lowpass';
+        const filterFreq = stringIndex < 2 ? 3500 : 3000;
+        filter.frequency.setValueAtTime(filterFreq, now); 
+        filter.frequency.exponentialRampToValueAtTime(500, now + 0.5); 
+
+        const gain = ctx.createGain();
+        gain.gain.setValueAtTime(0, now);
+        gain.gain.linearRampToValueAtTime(0.4, now + 0.015); 
+        gain.gain.exponentialRampToValueAtTime(0.001, now + 2.5); 
+
+        osc.connect(filter);
+        filter.connect(gain);
+        gain.connect(ctx.destination);
+
+        osc.start(now);
+        osc.stop(now + 3.0);
+
+        setVibratingStrings(prev => {
+          const next = [...prev];
+          next[stringIndex] = true;
+          return next;
+        });
+        setTimeout(() => {
+          setVibratingStrings(prev => {
+            const next = [...prev];
+            next[stringIndex] = false;
+            return next;
+          });
+        }, 200);
+
+      }, [ensureAudioContext]);
+
+      const strumString = useCallback((stringIndex) => {
+        const isSharp = selectedRoot.includes('#');
+        const baseRoot = selectedRoot.replace('#', '');
+
+        let lookupKey = baseRoot;
+        if (isMinor) lookupKey += 'm';
+
+        const chordData = CHORD_SHAPES[lookupKey] || CHORD_SHAPES['C']; 
+        let fretOffset = chordData.base[stringIndex];
+
+        if (fretOffset === null || fretOffset === undefined) {
+          fretOffset = 0; 
+        }
+
+        if (isSharp) {
+          fretOffset += 1;
+        }
+
+        const midiNote = OPEN_STRINGS[stringIndex] + fretOffset;
+        const freq = midiToFreq(midiNote);
+        
+        playTone(freq, stringIndex);
+      }, [selectedRoot, isMinor, playTone]);
+
+      const handleMove = useCallback((clientX, clientY) => {
+        if (!stringRefs.current || stringRefs.current.length === 0) return;
+
+        const strokeArea = document.getElementById('stroke-area');
+        if (!strokeArea) return;
+        const rect = strokeArea.getBoundingClientRect();
+        if (clientY < rect.top || clientY > rect.bottom) return;
+
+        stringRefs.current.forEach((el, index) => {
+          if (!el) return;
+          const stringRect = el.getBoundingClientRect();
+          const stringX = stringRect.left + stringRect.width / 2;
+
+          if (prevTouchRef.current) {
+            const prevX = prevTouchRef.current.x;
+            const currX = clientX;
+            const crossed = (prevX < stringX && currX >= stringX) || (prevX > stringX && currX <= stringX);
+            const touched = Math.abs(currX - stringX) < 15 && Math.abs(prevX - currX) > 1;
+
+            if (crossed || touched) {
+              strumString(index);
+            }
+          }
+        });
+
+        prevTouchRef.current = { x: clientX, y: clientY };
+      }, [strumString]);
+
+      const handleStart = (clientX, clientY) => {
+        ensureAudioContext();
+        prevTouchRef.current = { x: clientX, y: clientY };
+        handleMove(clientX, clientY);
+      };
+
+      const handleEnd = () => {
+        prevTouchRef.current = null;
+      };
+
+      const handleRootPress = (e, note) => {
+        e.preventDefault(); 
+        ensureAudioContext();
+        
+        let nextRoot = note;
+
+        if (SHARPABLE_NOTES.includes(note)) {
+          if (selectedRoot === note) {
+            nextRoot = note + '#';
+          } else if (selectedRoot === note + '#') {
+            nextRoot = note;
+          } else {
+            nextRoot = note;
+          }
+        }
+
+        setSelectedRoot(nextRoot);
+        
+        const memory = chordMemory[nextRoot];
+        if (memory) {
+          setIsMinor(memory.minor);
+          setIsSeventh(memory.seventh);
+        }
+      };
+
+      const handleModifierPress = (e, type) => {
+        e.preventDefault();
+        ensureAudioContext();
+        
+        let newMinor = isMinor;
+        let newSeventh = isSeventh;
+
+        if (type === 'minor') newMinor = !isMinor;
+        if (type === 'seventh') newSeventh = !isSeventh;
+
+        setIsMinor(newMinor);
+        setIsSeventh(newSeventh);
+
+        setChordMemory(prev => ({
+          ...prev,
+          [selectedRoot]: { minor: newMinor, seventh: newSeventh }
+        }));
+      };
+
+      return (
+        <div className="flex flex-col h-screen bg-gray-900 text-white overflow-hidden select-none touch-none">
+          
+          {/* --- ヘッダー --- */}
+          <div className="flex justify-between items-center p-4 bg-gray-800 shadow-md z-10 shrink-0">
+            <div className="flex items-center gap-2">
+              <MusicIcon />
+              <h1 className="font-bold text-lg">Pocket Guitar</h1>
+            </div>
+            <div className="text-xs text-gray-400 flex items-center gap-1">
+              <VolumeIcon /> Ready
+            </div>
+          </div>
+
+          {/* --- 左手エリア --- */}
+          <div className="flex-1 bg-gray-800 p-2 flex flex-col gap-2 border-b-4 border-gray-950 min-h-[40%]">
+            <div className="text-center text-gray-400 text-xs mb-1">CHORD SELECTION (Double Tap for #)</div>
+            
+            <div className="text-center mb-2 shrink-0">
+              <span className="text-4xl font-black text-yellow-400 font-mono">
+                {selectedRoot}{isMinor ? 'm' : ''}{isSeventh ? '7' : ''}
+              </span>
+            </div>
+
+            <div className="grid grid-cols-4 gap-2 px-2 flex-1 content-center">
+              {ROOT_NOTES.map(note => {
+                const isBaseOfSelection = selectedRoot.startsWith(note);
+                
+                let displayMem = { minor: false, seventh: false };
+                if (isBaseOfSelection) {
+                    displayMem = chordMemory[selectedRoot];
+                } else {
+                    displayMem = chordMemory[note];
+                }
+
+                const isSharpActive = selectedRoot === note + '#';
+
+                return (
+                  <button
+                    key={note}
+                    onPointerDown={(e) => handleRootPress(e, note)}
+                    className={`relative h-full min-h-[60px] rounded-lg font-bold text-xl shadow-lg transition-all duration-75 active:scale-90 active:brightness-125
+                      ${isBaseOfSelection
+                        ? 'bg-yellow-500 text-gray-900 ring-4 ring-yellow-300 transform scale-105' 
+                        : 'bg-gray-700 text-gray-300 hover:bg-gray-600'}`}
+                  >
+                    {isSharpActive ? note + '#' : note}
+                    
+                    <div className="absolute top-1 right-1 flex flex-col items-end leading-none">
+                      {displayMem?.minor && (
+                        <span className={`text-[10px] font-mono ${isBaseOfSelection ? 'text-red-800' : 'text-red-300'}`}>m</span>
+                      )}
+                      {displayMem?.seventh && (
+                        <span className={`text-[10px] font-mono ${isBaseOfSelection ? 'text-blue-800' : 'text-blue-300'}`}>7</span>
+                      )}
+                    </div>
+                  </button>
+                );
+              })}
+            </div>
+
+            <div className="grid grid-cols-2 gap-4 px-8 mt-2 h-16 shrink-0">
+              <button
+                onPointerDown={(e) => handleModifierPress(e, 'minor')}
+                className={`rounded-full font-bold transition-transform duration-75 active:scale-95 border-2
+                  ${isMinor 
+                    ? 'bg-red-500 border-red-400 text-white shadow-[0_0_10px_rgba(239,68,68,0.6)]' 
+                    : 'bg-transparent border-gray-600 text-gray-400'}`}
+              >
+                Minor
+              </button>
+              <button
+                onPointerDown={(e) => handleModifierPress(e, 'seventh')}
+                className={`rounded-full font-bold transition-transform duration-75 active:scale-95 border-2
+                  ${isSeventh 
+                    ? 'bg-blue-500 border-blue-400 text-white shadow-[0_0_10px_rgba(59,130,246,0.6)]' 
+                    : 'bg-transparent border-gray-600 text-gray-400'}`}
+              >
+                7th
+              </button>
+            </div>
+          </div>
+
+          {/* --- 右手エリア --- */}
+          <div 
+            id="stroke-area"
+            className="flex-1 relative bg-gradient-to-b from-gray-900 to-gray-800 flex justify-between px-8 py-4 cursor-pointer touch-none"
+            onTouchStart={(e) => handleStart(e.touches[0].clientX, e.touches[0].clientY)}
+            onTouchMove={(e) => handleMove(e.touches[0].clientX, e.touches[0].clientY)}
+            onTouchEnd={handleEnd}
+            onMouseDown={(e) => handleStart(e.clientX, e.clientY)}
+            onMouseMove={(e) => e.buttons === 1 && handleMove(e.clientX, e.clientY)}
+            onMouseUp={handleEnd}
+          >
+            <div className="absolute top-2 left-0 w-full text-center text-gray-500 text-xs pointer-events-none">
+              STRUM HERE
+            </div>
+
+            {[0, 1, 2, 3, 4, 5].map((index) => {
+                const thickness = 6 - index; 
+                const isVibrating = vibratingStrings[index];
+                return (
+                  <div 
+                    key={index}
+                    className="h-full flex flex-col items-center justify-center w-12 relative"
+                    ref={el => stringRefs.current[index] = el}
+                  >
+                    <div 
+                      className={`h-full bg-gray-400 rounded-full transition-transform duration-75 shadow-lg
+                        ${isVibrating ? 'animate-vibrate bg-yellow-200' : 'bg-gradient-to-r from-gray-400 to-gray-600'}`}
+                      style={{ 
+                        width: `${Math.max(2, thickness * 1.5)}px`,
+                        transform: isVibrating ? 'translateX(2px)' : 'translateX(0)'
+                      }}
+                    />
+                    <span className="absolute bottom-2 text-gray-600 text-xs font-mono font-bold">
+                      {['E', 'A', 'D', 'G', 'B', 'e'][index]}
+                    </span>
+                  </div>
+                );
+            })}
+          </div>
+        </div>
+      );
+    }
+
+    // --- Reactアプリの起動 ---
+    const root = ReactDOM.createRoot(document.getElementById('root'));
+    root.render(<GuitarApp />);
+  </script>
+</body>
+</html>

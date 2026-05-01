@@ -1,0 +1,706 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
+    <title>4サイクルエンジン・リズム (Easier)</title>
+    <style>
+        body {
+            margin: 0;
+            overflow: hidden;
+            background-color: #1a1a1a;
+            color: white;
+            font-family: 'Segoe UI', Tahoma, Geneva, Verdana, sans-serif;
+            touch-action: manipulation;
+            user-select: none;
+            -webkit-user-select: none;
+        }
+        #gameCanvas {
+            display: block;
+            margin: 0 auto;
+        }
+        #ui-layer {
+            position: absolute;
+            top: 0;
+            left: 0;
+            width: 100%;
+            height: 100%;
+            pointer-events: none;
+            display: flex;
+            flex-direction: column;
+            justify-content: space-between;
+            padding: 20px;
+            box-sizing: border-box;
+            z-index: 5;
+        }
+        .hud-top {
+            display: flex;
+            justify-content: space-between;
+            align-items: flex-start;
+        }
+        .rpm-gauge {
+            font-size: 2rem;
+            font-weight: bold;
+            text-shadow: 0 0 10px rgba(0,0,0,0.8);
+        }
+        .rpm-label {
+            font-size: 0.8rem;
+            color: #aaa;
+        }
+        .phase-indicator {
+            font-size: 1.5rem;
+            font-weight: bold;
+            padding: 5px 15px;
+            border-radius: 5px;
+            background: rgba(0,0,0,0.5);
+            min-width: 100px;
+            text-align: center;
+            border: 2px solid #555;
+            transition: all 0.1s;
+        }
+        .message-area {
+            position: absolute;
+            top: 50%;
+            left: 50%;
+            transform: translate(-50%, -50%);
+            font-size: 3.5rem;
+            font-weight: 900;
+            text-shadow: 0 0 20px black;
+            opacity: 0;
+            transition: opacity 0.1s;
+            pointer-events: none;
+            white-space: nowrap;
+            z-index: 6;
+        }
+        #start-screen {
+            position: absolute;
+            top: 0;
+            left: 0;
+            width: 100%;
+            height: 100%;
+            background: rgba(0,0,0,0.85);
+            display: flex;
+            flex-direction: column;
+            align-items: center;
+            justify-content: center;
+            pointer-events: auto;
+            z-index: 10;
+        }
+        button {
+            background: #ff4444;
+            color: white;
+            border: none;
+            padding: 15px 40px;
+            font-size: 1.5rem;
+            border-radius: 50px;
+            cursor: pointer;
+            box-shadow: 0 0 20px rgba(255, 68, 68, 0.4);
+            margin-top: 20px;
+            outline: none;
+            -webkit-tap-highlight-color: transparent;
+            transition: transform 0.1s;
+        }
+        button:active {
+            transform: scale(0.95);
+            background: #cc3333;
+        }
+        .tutorial {
+            margin-top: 20px;
+            text-align: center;
+            line-height: 1.6;
+            color: #ddd;
+            padding: 0 20px;
+            max-width: 600px;
+        }
+        .bar-container {
+            width: 100%;
+            height: 15px;
+            background: #333;
+            margin-top: 10px;
+            position: relative;
+            border-radius: 8px;
+            overflow: hidden;
+            border: 1px solid #555;
+        }
+        .timing-bar {
+            height: 100%;
+            /* 判定緩和に合わせて黄色ゾーンを視覚的にも拡大 */
+            background: linear-gradient(90deg, 
+                transparent 25%, 
+                #00ff00 30%, 
+                #ffff00 40%, 
+                #ffffff 50%, 
+                #ffff00 60%, 
+                #00ff00 70%, 
+                transparent 75%
+            );
+            width: 100%;
+            opacity: 0.8;
+        }
+        .marker {
+            position: absolute;
+            top: -5px;
+            width: 6px;
+            height: 25px;
+            background: white;
+            left: 0%; 
+            box-shadow: 0 0 8px white;
+            z-index: 2;
+        }
+    </style>
+</head>
+<body>
+
+    <canvas id="gameCanvas"></canvas>
+
+    <div id="ui-layer">
+        <div class="hud-top">
+            <div>
+                <div class="rpm-gauge"><span id="rpm-display">0</span> <span class="rpm-label">RPM</span></div>
+            </div>
+            <div id="phase-display" class="phase-indicator">停止</div>
+        </div>
+        <div style="text-align: center; margin-bottom: 60px; opacity: 0.9;">
+            <div style="font-size: 1.0rem; text-shadow: 0 2px 4px black; margin-bottom:5px;">▼ ここでタップ (点火) ▼</div>
+            <div class="bar-container">
+                <div class="timing-bar"></div>
+                <div id="timing-marker" class="marker"></div>
+            </div>
+        </div>
+    </div>
+
+    <div id="message" class="message-area">PERFECT!</div>
+
+    <div id="start-screen">
+        <h1 style="font-size: 2.5rem; margin-bottom: 0; text-align:center;">ENGINE RHYTHM</h1>
+        <p style="color:#aaa; margin-top:5px;">Easier & Louder</p>
+        
+        <div class="tutorial">
+            <p><strong>【調整版】</strong></p>
+            <p>高回転でもコンボが繋がりやすいように<br>判定タイミングを甘くしました。</p>
+            <p>ゲージの<strong>黄色いゾーン</strong>を目安にタップしてください。</p>
+        </div>
+
+        <button id="start-btn">エンジン始動</button>
+    </div>
+
+    <script>
+        // --- 音響システム (Web Audio API) ---
+        const AudioSys = {
+            ctx: null,
+            engineOsc: null,
+            engineGain: null,
+            engineFilter: null,
+            noiseBuffer: null,
+            isPlaying: false,
+
+            init: function() {
+                const AudioContext = window.AudioContext || window.webkitAudioContext;
+                if (!AudioContext) return;
+                this.ctx = new AudioContext();
+                
+                const bufferSize = this.ctx.sampleRate * 2; 
+                const buffer = this.ctx.createBuffer(1, bufferSize, this.ctx.sampleRate);
+                const data = buffer.getChannelData(0);
+                for (let i = 0; i < bufferSize; i++) {
+                    data[i] = Math.random() * 2 - 1;
+                }
+                this.noiseBuffer = buffer;
+
+                this.engineOsc = this.ctx.createOscillator();
+                this.engineGain = this.ctx.createGain();
+                this.engineFilter = this.ctx.createBiquadFilter();
+
+                this.engineOsc.type = 'sawtooth';
+                this.engineOsc.frequency.value = 50; 
+                
+                this.engineFilter.type = 'lowpass';
+                this.engineFilter.frequency.value = 500; 
+
+                this.engineGain.gain.value = 0; 
+
+                this.engineOsc.connect(this.engineFilter);
+                this.engineFilter.connect(this.engineGain);
+                this.engineGain.connect(this.ctx.destination);
+                
+                this.engineOsc.start();
+                this.isPlaying = true;
+            },
+
+            resume: function() {
+                if (this.ctx && this.ctx.state === 'suspended') {
+                    this.ctx.resume();
+                }
+            },
+
+            updateEngine: function(rpm) {
+                if (!this.ctx) return;
+                
+                const baseFreq = 40 + (rpm / 100); 
+                const filterFreq = 200 + (rpm / 4);
+                
+                // 音量は維持（大きめ）
+                const volume = Math.min(0.6, 0.15 + (rpm / 8000));
+
+                this.engineOsc.frequency.setTargetAtTime(baseFreq, this.ctx.currentTime, 0.1);
+                this.engineFilter.frequency.setTargetAtTime(filterFreq, this.ctx.currentTime, 0.1);
+                
+                if(rpm < 10) {
+                    this.engineGain.gain.setTargetAtTime(0, this.ctx.currentTime, 0.5);
+                } else {
+                    this.engineGain.gain.setTargetAtTime(volume, this.ctx.currentTime, 0.1);
+                }
+            },
+
+            playExplosion: function(quality) {
+                if (!this.ctx) return;
+
+                const src = this.ctx.createBufferSource();
+                src.buffer = this.noiseBuffer;
+                const filter = this.ctx.createBiquadFilter();
+                filter.type = 'lowpass';
+                filter.frequency.value = 800; 
+                const gain = this.ctx.createGain();
+
+                src.connect(filter);
+                filter.connect(gain);
+                gain.connect(this.ctx.destination);
+
+                const now = this.ctx.currentTime;
+                gain.gain.setValueAtTime(0.9, now);
+                gain.gain.exponentialRampToValueAtTime(0.01, now + 0.4);
+
+                src.start(now);
+                src.stop(now + 0.6);
+
+                if (quality === 'PERFECT' || quality === 'GOOD') {
+                    const osc = this.ctx.createOscillator();
+                    const oscGain = this.ctx.createGain();
+                    osc.type = 'triangle';
+                    if (quality === 'PERFECT') {
+                        osc.frequency.setValueAtTime(880, now); 
+                        osc.frequency.exponentialRampToValueAtTime(1760, now + 0.1); 
+                    } else {
+                        osc.frequency.setValueAtTime(440, now); 
+                    }
+                    
+                    oscGain.gain.setValueAtTime(0.4, now);
+                    oscGain.gain.exponentialRampToValueAtTime(0.01, now + 0.3);
+
+                    osc.connect(oscGain);
+                    oscGain.connect(this.ctx.destination);
+                    osc.start(now);
+                    osc.stop(now + 0.3);
+                } else if (quality === 'BAD') {
+                    const osc = this.ctx.createOscillator();
+                    const oscGain = this.ctx.createGain();
+                    osc.type = 'sawtooth';
+                    osc.frequency.setValueAtTime(100, now);
+                    osc.frequency.linearRampToValueAtTime(50, now + 0.3); 
+                    
+                    oscGain.gain.setValueAtTime(0.4, now);
+                    oscGain.gain.linearRampToValueAtTime(0.01, now + 0.3);
+
+                    osc.connect(oscGain);
+                    oscGain.connect(this.ctx.destination);
+                    osc.start(now);
+                    osc.stop(now + 0.3);
+                }
+            }
+        };
+
+
+        // --- ゲームロジック ---
+        const canvas = document.getElementById('gameCanvas');
+        const ctx = canvas.getContext('2d');
+        const rpmDisplay = document.getElementById('rpm-display');
+        const phaseDisplay = document.getElementById('phase-display');
+        const messageEl = document.getElementById('message');
+        const startScreen = document.getElementById('start-screen');
+        const startBtn = document.getElementById('start-btn');
+        const timingMarker = document.getElementById('timing-marker');
+
+        let gameState = 'START'; 
+        let engineAngle = 0; 
+        let rpm = 0;
+        let targetRpm = 600; 
+        let lastTime = 0;
+        let particles = [];
+        let scoreMessageTimer = 0;
+        
+        const GAME_SPEED_FACTOR = 0.1; 
+        const RPM_DECAY = 1.0; // ★減速をさらに緩やかに (1.5 -> 1.0)
+        const STROKE_LENGTH = 120; 
+        const BORE_WIDTH = 140; 
+        const COLOR_INTAKE = '#4db8ff'; 
+        const COLOR_COMPRESSION = '#ff6666'; 
+        const COLOR_POWER = '#ffff00'; 
+        const COLOR_EXHAUST = '#aaaaaa'; 
+
+        function resize() {
+            canvas.width = window.innerWidth;
+            canvas.height = window.innerHeight;
+        }
+        window.addEventListener('resize', resize);
+        resize();
+
+        function getPhase(angle) {
+            if (angle < 180) return { name: '吸気', color: COLOR_INTAKE, code: 'INTAKE' };
+            if (angle < 360) return { name: '圧縮', color: COLOR_COMPRESSION, code: 'COMPRESSION' };
+            if (angle < 540) return { name: '膨張', color: COLOR_POWER, code: 'POWER' };
+            return { name: '排気', color: COLOR_EXHAUST, code: 'EXHAUST' };
+        }
+
+        class Particle {
+            constructor(type, x, y) {
+                this.type = type;
+                this.x = x;
+                this.y = y;
+                this.vx = (Math.random() - 0.5) * 5;
+                this.vy = (Math.random() - 0.5) * 5;
+                this.life = 1.0;
+                this.size = Math.random() * 5 + 2;
+
+                if (type === 'INTAKE') {
+                    this.vy = Math.random() * 5 + 2; 
+                    this.color = COLOR_INTAKE;
+                } else if (type === 'EXHAUST') {
+                    this.vy = Math.random() * -5 - 2; 
+                    this.vx += 2; 
+                    this.color = '#555';
+                } else if (type === 'EXPLOSION') {
+                    this.color = `rgb(255, ${Math.floor(Math.random() * 200)}, 0)`;
+                    this.vx *= 3;
+                    this.vy *= 3;
+                }
+            }
+            update() {
+                this.x += this.vx;
+                this.y += this.vy;
+                this.life -= 0.02;
+                if (this.type === 'INTAKE') {
+                    if (this.x < canvas.width/2 - BORE_WIDTH/2 + 10 || this.x > canvas.width/2 + BORE_WIDTH/2 - 10) {
+                        this.vx *= -0.8;
+                    }
+                }
+            }
+            draw(ctx) {
+                ctx.globalAlpha = this.life;
+                ctx.fillStyle = this.color;
+                ctx.beginPath();
+                ctx.arc(this.x, this.y, this.size, 0, Math.PI * 2);
+                ctx.fill();
+                ctx.globalAlpha = 1.0;
+            }
+        }
+
+        function handleInput(e) {
+            if (e.target.tagName === 'BUTTON') return;
+            e.preventDefault(); 
+            
+            AudioSys.resume();
+
+            if (gameState !== 'RUNNING') return;
+
+            let diff = engineAngle - 360; 
+            let rating = '';
+            let rpmChange = 0;
+            let messageColor = 'white';
+
+            // ★判定をさらに緩和★
+            if (Math.abs(diff) < 45) { // 30 -> 45: かなり広げました
+                rating = 'PERFECT!!';
+                rpmChange = 400; 
+                messageColor = '#00ff00';
+                spawnExplosion();
+                AudioSys.playExplosion('PERFECT');
+            } else if (Math.abs(diff) < 100) { // 80 -> 100
+                rating = 'GOOD!';
+                rpmChange = 150;
+                messageColor = '#ffff00';
+                spawnExplosion();
+                AudioSys.playExplosion('GOOD');
+            } else if (diff >= 100 && diff < 150) { // 130 -> 150
+                rating = 'LATE...';
+                rpmChange = -50;
+                messageColor = '#ffaa00';
+                spawnExplosion(); 
+                AudioSys.playExplosion('BAD');
+            } else if (diff <= -100 && diff > -150) { // -130 -> -150
+                rating = 'EARLY...';
+                rpmChange = -100;
+                messageColor = '#ff4444';
+                spawnExplosion();
+                AudioSys.playExplosion('BAD');
+            } else {
+                rating = 'MISS';
+                rpmChange = -200;
+                messageColor = '#888';
+                AudioSys.playExplosion('BAD'); 
+            }
+
+            targetRpm += rpmChange;
+            if (targetRpm > 5000) targetRpm = 5000; 
+            if (targetRpm < 0) targetRpm = 0;
+
+            showMessage(rating, messageColor);
+        }
+
+        function showMessage(text, color) {
+            messageEl.innerText = text;
+            messageEl.style.color = color;
+            messageEl.style.opacity = 1;
+            messageEl.style.transform = "translate(-50%, -50%) scale(1.3)";
+            scoreMessageTimer = 40; 
+        }
+
+        function spawnExplosion() {
+            const centerX = canvas.width / 2;
+            const centerY = canvas.height / 2 - 80; 
+            for(let i=0; i<30; i++) {
+                particles.push(new Particle('EXPLOSION', centerX, centerY));
+            }
+        }
+
+        document.addEventListener('mousedown', (e) => {
+            if('ontouchstart' in window) return;
+            handleInput(e);
+        });
+        document.addEventListener('touchstart', handleInput, {passive: false});
+
+        startBtn.addEventListener('click', () => {
+            AudioSys.init(); 
+            
+            startScreen.style.display = 'none';
+            gameState = 'RUNNING';
+            targetRpm = 600;
+            rpm = 0;
+            engineAngle = 0;
+            lastTime = 0; 
+            requestAnimationFrame(loop);
+        });
+
+        function loop(timestamp) {
+            if (gameState !== 'RUNNING') return;
+            
+            if (!lastTime) lastTime = timestamp;
+            let deltaTime = (timestamp - lastTime) / 1000;
+            lastTime = timestamp;
+
+            if (deltaTime > 0.1) deltaTime = 0.1;
+
+            update(deltaTime);
+            draw();
+
+            requestAnimationFrame(loop);
+        }
+
+        function update(dt) {
+            rpm += (targetRpm - rpm) * 0.03;
+            if (rpm > 0) {
+                targetRpm -= RPM_DECAY; 
+                if (targetRpm < 0) targetRpm = 0;
+            }
+
+            AudioSys.updateEngine(rpm);
+
+            const speed = rpm * 6 * GAME_SPEED_FACTOR * dt;
+            
+            engineAngle += speed;
+            if (engineAngle >= 720) {
+                engineAngle -= 720;
+            }
+
+            rpmDisplay.innerText = Math.floor(rpm);
+            const currentPhase = getPhase(engineAngle);
+            phaseDisplay.innerText = currentPhase.name;
+            phaseDisplay.style.color = currentPhase.color;
+            phaseDisplay.style.borderColor = currentPhase.color;
+
+            const markerPos = (engineAngle / 720) * 100;
+            timingMarker.style.left = `${markerPos}%`;
+            
+            // マーカーがチャンスゾーンに来た時のハイライト
+            // 判定緩和に合わせてハイライト範囲も拡大 (330-390 -> 315-405)
+            if (engineAngle > 315 && engineAngle < 405) {
+                timingMarker.style.backgroundColor = '#ff0000'; 
+                timingMarker.style.width = '8px';
+            } else {
+                timingMarker.style.backgroundColor = 'white';
+                timingMarker.style.width = '6px';
+            }
+
+            if (scoreMessageTimer > 0) {
+                scoreMessageTimer--;
+                if (scoreMessageTimer < 10) {
+                    messageEl.style.opacity = scoreMessageTimer / 10;
+                    messageEl.style.transform = "translate(-50%, -50%) scale(1.0)";
+                }
+            }
+
+            const centerX = canvas.width / 2;
+            const topY = canvas.height / 2 - 100;
+
+            if (currentPhase.code === 'INTAKE') {
+                if (Math.random() < 0.3) {
+                    particles.push(new Particle('INTAKE', centerX - 40, topY - 50));
+                }
+            } else if (currentPhase.code === 'EXHAUST') {
+                 if (Math.random() < 0.3) {
+                    particles.push(new Particle('EXHAUST', centerX + (Math.random()-0.5)*BORE_WIDTH*0.8, topY + 50));
+                }
+            }
+
+            for (let i = particles.length - 1; i >= 0; i--) {
+                particles[i].update();
+                if (particles[i].life <= 0) {
+                    particles.splice(i, 1);
+                }
+            }
+
+            if (rpm < 50 && targetRpm <= 0 && gameState === 'RUNNING' && engineAngle > 10) {
+               showMessage("STALLED...", "grey");
+               setTimeout(() => {
+                   if(rpm < 50) {
+                       startScreen.style.display = 'flex';
+                       startBtn.innerText = "再始動";
+                       gameState = 'START';
+                   }
+               }, 1500);
+            }
+        }
+
+        function draw() {
+            ctx.fillStyle = '#1a1a1a';
+            ctx.fillRect(0, 0, canvas.width, canvas.height);
+
+            const cx = canvas.width / 2;
+            const cy = canvas.height / 2;
+            const crankCenterY = cy + 150;
+            const topDeadCenterY = cy - 100;
+
+            const rad = engineAngle * Math.PI / 180;
+            const pistonRelY = -Math.cos(rad) * (STROKE_LENGTH / 2); 
+            const pistonY = cy + pistonRelY; 
+
+            const phase = getPhase(engineAngle);
+            
+            ctx.fillStyle = '#222';
+            ctx.fillRect(cx - BORE_WIDTH/2, topDeadCenterY, BORE_WIDTH, 300);
+
+            let gasOpacity = 0;
+            if (phase.code === 'INTAKE') {
+                gasOpacity = (engineAngle / 180) * 0.6; 
+            } else if (phase.code === 'COMPRESSION') {
+                gasOpacity = 0.6 + ((engineAngle - 180) / 180) * 0.4;
+            } else if (phase.code === 'POWER') {
+                gasOpacity = 1.0 - ((engineAngle - 360) / 180); 
+            } else if (phase.code === 'EXHAUST') {
+                gasOpacity = 0.3; 
+            }
+
+            ctx.globalAlpha = gasOpacity;
+            ctx.fillStyle = phase.color;
+            ctx.fillRect(cx - BORE_WIDTH/2 + 5, topDeadCenterY, BORE_WIDTH - 10, (pistonY - topDeadCenterY));
+            ctx.globalAlpha = 1.0;
+
+            particles.forEach(p => p.draw(ctx));
+
+            const crankRadius = STROKE_LENGTH / 2;
+            const crankX = cx + Math.sin(rad) * crankRadius;
+            const crankPinY = crankCenterY - Math.cos(rad) * crankRadius;
+
+            ctx.strokeStyle = '#666';
+            ctx.lineWidth = 14;
+            ctx.lineCap = 'round';
+            ctx.beginPath();
+            ctx.moveTo(cx, pistonY); 
+            ctx.lineTo(crankX, crankPinY); 
+            ctx.stroke();
+
+            ctx.fillStyle = '#444';
+            ctx.beginPath();
+            ctx.arc(cx, crankCenterY, 60, 0, Math.PI*2);
+            ctx.fill();
+            
+            ctx.fillStyle = '#ccc';
+            ctx.fillRect(cx - BORE_WIDTH/2 + 2, pistonY - 60, BORE_WIDTH - 4, 60); 
+            ctx.fillStyle = '#888';
+            ctx.fillRect(cx - BORE_WIDTH/2 + 2, pistonY - 50, BORE_WIDTH - 4, 4);
+            ctx.fillRect(cx - BORE_WIDTH/2 + 2, pistonY - 38, BORE_WIDTH - 4, 4);
+            
+            ctx.fillStyle = '#555';
+            ctx.beginPath();
+            ctx.arc(cx, pistonY - 25, 10, 0, Math.PI*2);
+            ctx.fill();
+
+            ctx.fillStyle = '#444';
+            ctx.fillRect(cx - BORE_WIDTH/2 - 20, topDeadCenterY - 50, 20, 400);
+            ctx.fillRect(cx + BORE_WIDTH/2, topDeadCenterY - 50, 20, 400);
+
+            ctx.fillStyle = '#555';
+            ctx.beginPath();
+            ctx.moveTo(cx - BORE_WIDTH/2 - 20, topDeadCenterY);
+            ctx.lineTo(cx + BORE_WIDTH/2 + 20, topDeadCenterY);
+            ctx.lineTo(cx + BORE_WIDTH/2 + 20, topDeadCenterY - 60);
+            ctx.lineTo(cx - BORE_WIDTH/2 - 20, topDeadCenterY - 60);
+            ctx.fill();
+
+            drawValves(ctx, cx, topDeadCenterY, phase.code);
+
+            ctx.fillStyle = '#ddd';
+            ctx.fillRect(cx - 6, topDeadCenterY - 55, 12, 60);
+            
+            if (phase.code === 'POWER' && engineAngle < 380) {
+                ctx.strokeStyle = '#fff';
+                ctx.lineWidth = 5; 
+                ctx.shadowBlur = 15;
+                ctx.shadowColor = 'orange';
+                ctx.beginPath();
+                ctx.moveTo(cx - 5, topDeadCenterY + 5);
+                ctx.lineTo(cx + 5, topDeadCenterY + 12);
+                ctx.moveTo(cx + 5, topDeadCenterY + 5);
+                ctx.lineTo(cx - 5, topDeadCenterY + 12);
+                ctx.stroke();
+                ctx.shadowBlur = 0;
+            }
+        }
+
+        function drawValves(ctx, cx, topY, phaseCode) {
+            const intakeX = cx - 35;
+            const exhaustX = cx + 35;
+            const valveWidth = 28;
+            
+            let intakeOpen = 0;
+            let exhaustOpen = 0;
+
+            if (phaseCode === 'INTAKE') intakeOpen = 15;
+            if (phaseCode === 'EXHAUST') exhaustOpen = 15;
+
+            ctx.fillStyle = '#333';
+            ctx.beginPath();
+            ctx.moveTo(intakeX, topY-5);
+            ctx.lineTo(intakeX - 50, topY - 80);
+            ctx.lineTo(intakeX + 10, topY - 80);
+            ctx.fill();
+            
+            ctx.beginPath();
+            ctx.moveTo(exhaustX, topY-5);
+            ctx.lineTo(exhaustX + 50, topY - 80);
+            ctx.lineTo(exhaustX - 10, topY - 80);
+            ctx.fill();
+
+            ctx.fillStyle = '#ccc';
+            ctx.fillRect(intakeX - 3, topY - 50 + intakeOpen, 6, 50);
+            ctx.beginPath();
+            ctx.ellipse(intakeX, topY + intakeOpen, valveWidth/2, 5, 0, 0, Math.PI*2);
+            ctx.fill();
+
+            ctx.fillRect(exhaustX - 3, topY - 50 + exhaustOpen, 6, 50);
+            ctx.beginPath();
+            ctx.ellipse(exhaustX, topY + exhaustOpen, valveWidth/2, 5, 0, 0, Math.PI*2);
+            ctx.fill();
+        }
+    </script>
+</body>
+</html>

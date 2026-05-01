@@ -1,0 +1,389 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
+    <title>2D Wave Simulation (Relax Blue)</title>
+    <script src="https://cdn.tailwindcss.com"></script>
+    <style>
+        body {
+            background-color: #02040a; /* 深海のような暗い背景 */
+            color: #e0e0e0;
+            overflow: hidden;
+            touch-action: none;
+            font-family: 'Segoe UI', Tahoma, Geneva, Verdana, sans-serif;
+        }
+        canvas {
+            image-rendering: pixelated; /* ドット感を出す */
+            width: 100%;
+            height: 100%;
+            position: absolute;
+            top: 0;
+            left: 0;
+            z-index: 1;
+        }
+        #ui-layer {
+            position: absolute;
+            top: 0;
+            left: 0;
+            width: 100%;
+            height: 100%;
+            z-index: 10;
+            pointer-events: none; /* UIレイヤー自体はクリックを透過 */
+        }
+        .control-panel {
+            pointer-events: auto; /* コントロールはクリック可能に */
+            background: rgba(5, 15, 30, 0.7); /* 青みがかったガラス */
+            backdrop-filter: blur(8px);
+            border: 1px solid rgba(100, 200, 255, 0.1);
+            box-shadow: 0 4px 6px rgba(0, 0, 0, 0.5);
+            transition: opacity 0.3s ease;
+        }
+        /* スライダーのカスタマイズ */
+        input[type=range] {
+            -webkit-appearance: none;
+            background: transparent;
+            width: 100%;
+        }
+        input[type=range]::-webkit-slider-thumb {
+            -webkit-appearance: none;
+            height: 16px;
+            width: 16px;
+            border-radius: 50%;
+            background: #60a5fa; /* 青いスライダー */
+            cursor: pointer;
+            margin-top: -6px;
+            box-shadow: 0 0 10px #3b82f6;
+        }
+        input[type=range]::-webkit-slider-runnable-track {
+            width: 100%;
+            height: 4px;
+            cursor: pointer;
+            background: #1e3a8a;
+            border-radius: 2px;
+        }
+        .hidden-ui {
+            opacity: 0;
+            pointer-events: none;
+        }
+    </style>
+</head>
+<body>
+
+    <!-- キャンバス (シミュレーション描画用) -->
+    <canvas id="simCanvas"></canvas>
+
+    <!-- UIオーバーレイ -->
+    <div id="ui-layer" class="flex flex-col justify-between p-4">
+        
+        <!-- ヘッダー -->
+        <div class="control-panel rounded-lg p-3 max-w-sm self-start">
+            <h1 class="text-lg font-bold text-blue-300 tracking-wider">WAVE SIMULATOR <span class="text-xs text-blue-500 font-normal ml-2">RELAX</span></h1>
+            <p class="text-xs text-blue-100 mt-1 opacity-80">画面をなぞると水面が揺らぎます。<br>深海のような青で統一しました。</p>
+        </div>
+
+        <!-- コントロールバー -->
+        <div id="controls" class="control-panel rounded-xl p-4 w-full max-w-md self-center mb-4 space-y-3">
+            <div class="flex items-center justify-between text-sm">
+                <label class="text-blue-300 w-20">減衰率</label>
+                <input type="range" id="dampingSlider" min="0.800" max="0.999" step="0.001" value="0.990" class="flex-1 mx-2">
+                <span id="dampingVal" class="text-xs w-10 text-right text-blue-200">0.990</span>
+            </div>
+            
+            <div class="flex items-center justify-between text-sm">
+                <label class="text-blue-300 w-20">波の速度</label>
+                <input type="range" id="speedSlider" min="0.05" max="0.5" step="0.01" value="0.25" class="flex-1 mx-2">
+                <span id="speedVal" class="text-xs w-10 text-right text-blue-200">0.25</span>
+            </div>
+
+            <div class="flex items-center justify-between mt-2 pt-2 border-t border-blue-900/50">
+                <div class="flex items-center space-x-2">
+                    <input type="checkbox" id="gridToggle" class="accent-blue-500 w-4 h-4">
+                    <label for="gridToggle" class="text-xs text-blue-200 select-none">グリッド強調</label>
+                </div>
+                <div class="space-x-2">
+                    <button id="resetBtn" class="bg-blue-900/50 hover:bg-blue-800 text-blue-100 text-xs py-1 px-3 rounded transition border border-blue-700">リセット</button>
+                    <button id="toggleUiBtn" class="bg-blue-900/50 hover:bg-blue-800 text-blue-100 text-xs py-1 px-3 rounded transition border border-blue-700">UI隠す</button>
+                </div>
+            </div>
+        </div>
+    </div>
+
+    <!-- UI再表示用ボタン (隠れている時だけ有効) -->
+    <button id="showUiBtn" class="fixed bottom-6 right-6 z-50 bg-blue-900/50 text-blue-200 p-2 rounded-full border border-blue-500 hidden hover:bg-blue-800">
+        <svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" fill="none" viewBox="0 0 24 24" stroke="currentColor">
+            <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M10.325 4.317c.426-1.756 2.924-1.756 3.35 0a1.724 1.724 0 002.573 1.066c1.543-.94 3.31.826 2.37 2.37a1.724 1.724 0 001.065 2.572c1.756.426 1.756 2.924 0 3.35a1.724 1.724 0 00-1.066 2.573c.94 1.543-.826 3.31-2.37 2.37a1.724 1.724 0 00-2.572 1.065c-.426 1.756-2.924 1.756-3.35 0a1.724 1.724 0 00-2.573-1.066c-1.543.94-3.31-.826-2.37-2.37a1.724 1.724 0 00-1.065-2.572c-1.756-.426-1.756-2.924 0-3.35a1.724 1.724 0 001.066-2.573c-.94-1.543.826-3.31 2.37-2.37.996.608 2.296.07 2.572-1.065z" />
+            <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M15 12a3 3 0 11-6 0 3 3 0 016 0z" />
+        </svg>
+    </button>
+
+<script>
+/**
+ * 2D Wave Equation Simulation using Finite Difference Method
+ * * Wave equation: d^2u/dt^2 = c^2 * (d^2u/dx^2 + d^2u/dy^2)
+ * Discretized: u(t+1) = 2u(t) - u(t-1) + (c*dt/dx)^2 * (u(x+1)+u(x-1)+u(y+1)+u(y-1)-4u(x,y))
+ */
+
+const canvas = document.getElementById('simCanvas');
+const ctx = canvas.getContext('2d', { alpha: false });
+
+// Simulation parameters
+const SIM_RES_X = 150; // Simulation Grid Width
+let SIM_RES_Y = 150;   // Calculated based on aspect ratio
+let damping = 0.990;   // Slightly higher default for relaxation
+let waveSpeedSq = 0.25; 
+
+// Buffers for wave height (Current, Previous)
+let u_curr = [];
+let u_prev = [];
+let bufferLength = 0;
+
+// Rendering buffer (ImageData)
+let imgData = null;
+let buf32 = null;
+
+// Mouse/Touch interaction
+const mouse = { x: 0, y: 0, isDown: false };
+let rect = canvas.getBoundingClientRect();
+
+// UI Elements
+const dampingSlider = document.getElementById('dampingSlider');
+const dampingVal = document.getElementById('dampingVal');
+const speedSlider = document.getElementById('speedSlider');
+const speedVal = document.getElementById('speedVal');
+const resetBtn = document.getElementById('resetBtn');
+const gridToggle = document.getElementById('gridToggle');
+const toggleUiBtn = document.getElementById('toggleUiBtn');
+const showUiBtn = document.getElementById('showUiBtn');
+const controlsDiv = document.getElementById('controls');
+const headerDiv = document.querySelector('.control-panel'); 
+
+let showGrid = false;
+
+// Initialize
+function init() {
+    resize();
+    resetGrid();
+    animate();
+}
+
+function resize() {
+    // Set display size
+    canvas.width = window.innerWidth;
+    canvas.height = window.innerHeight;
+    rect = canvas.getBoundingClientRect();
+
+    // Calculate simulation resolution maintaining aspect ratio
+    const aspect = canvas.height / canvas.width;
+    SIM_RES_Y = Math.floor(SIM_RES_X * aspect);
+
+    // Initialize/Reinitialize arrays
+    const size = SIM_RES_X * SIM_RES_Y;
+    u_curr = new Float32Array(size);
+    u_prev = new Float32Array(size);
+    bufferLength = size;
+
+    // Create ImageData buffer for rendering
+    const offscreenCanvas = document.createElement('canvas');
+    offscreenCanvas.width = SIM_RES_X;
+    offscreenCanvas.height = SIM_RES_Y;
+    const offCtx = offscreenCanvas.getContext('2d');
+    imgData = offCtx.createImageData(SIM_RES_X, SIM_RES_Y);
+    buf32 = new Uint32Array(imgData.data.buffer);
+}
+
+function resetGrid() {
+    u_curr.fill(0);
+    u_prev.fill(0);
+}
+
+// Interaction Handler (Add force to the wave)
+function interact() {
+    if (!mouse.isDown) return;
+
+    // Map screen coordinates to simulation grid
+    const gx = Math.floor((mouse.x / canvas.width) * SIM_RES_X);
+    const gy = Math.floor((mouse.y / canvas.height) * SIM_RES_Y);
+
+    // Brush radius
+    const r = 3; // Slightly larger for smoother ripples
+    const rSq = r*r;
+
+    // Apply force (Set height)
+    for (let y = gy - r; y <= gy + r; y++) {
+        for (let x = gx - r; x <= gx + r; x++) {
+            if (x > 1 && x < SIM_RES_X - 1 && y > 1 && y < SIM_RES_Y - 1) {
+                const distSq = (x - gx)**2 + (y - gy)**2;
+                if (distSq <= rSq) {
+                    const idx = y * SIM_RES_X + x;
+                    // Smooth 'pluck'
+                    const force = 4.0 * (1 - distSq / (rSq + 1)); 
+                    u_curr[idx] = force; 
+                    u_prev[idx] = force; 
+                }
+            }
+        }
+    }
+}
+
+// Physics Step
+function step() {
+    for (let y = 1; y < SIM_RES_Y - 1; y++) {
+        let i = y * SIM_RES_X + 1;
+        
+        for (let x = 1; x < SIM_RES_X - 1; x++, i++) {
+            const val = u_curr[i];
+            const laplacian = 
+                u_curr[i + 1] + 
+                u_curr[i - 1] + 
+                u_curr[i + SIM_RES_X] + 
+                u_curr[i - SIM_RES_X] - 
+                4 * val;
+
+            let next = (2 * val - u_prev[i] + waveSpeedSq * laplacian) * damping;
+            u_prev[i] = next;
+        }
+    }
+
+    const temp = u_prev;
+    u_prev = u_curr;
+    u_curr = temp;
+}
+
+// Rendering Step
+function draw() {
+    const w = SIM_RES_X;
+    const h = SIM_RES_Y;
+    
+    for (let i = 0; i < bufferLength; i++) {
+        let val = u_curr[i];
+        
+        // --- Color Mapping (Relax Blue Theme) ---
+        // Base color (Deep sea)
+        let r = 2, g = 5, b = 25; 
+        
+        const intensity = Math.abs(val) * 200; 
+
+        if (val > 0) {
+            // Positive (Crest) -> Light Blue / Cyan / White highlight
+            // Adds brightness to simulate light hitting the wave crest
+            r = Math.min(255, r + intensity * 0.2);
+            g = Math.min(255, g + intensity * 1.8);
+            b = Math.min(255, b + intensity * 2.5);
+        } else {
+            // Negative (Trough) -> Deep Royal Blue
+            // Dims the green, boosts the blue to look "deeper"
+            r = Math.min(255, r + intensity * 0.1);
+            g = Math.min(255, g + intensity * 0.5);
+            b = Math.min(255, b + intensity * 2.0);
+        }
+
+        // Grid overlay effect (optional)
+        if (showGrid) {
+            const x = i % w;
+            const y = Math.floor(i / w);
+            // Make grid lines slightly brighter in this theme
+            if (x % 4 === 0 || y % 4 === 0) {
+                 r = Math.min(255, r + 10);
+                 g = Math.min(255, g + 15);
+                 b = Math.min(255, b + 20);
+            }
+        }
+
+        // Bitwise color composition for Little Endian (ABGR)
+        buf32[i] = (255 << 24) | (b << 16) | (g << 8) | r;
+    }
+
+    // Put data to temp canvas
+    const tempCanvas = document.createElement('canvas');
+    tempCanvas.width = SIM_RES_X;
+    tempCanvas.height = SIM_RES_Y;
+    tempCanvas.getContext('2d').putImageData(imgData, 0, 0);
+
+    // Draw scaled to main canvas
+    ctx.clearRect(0, 0, canvas.width, canvas.height);
+    ctx.drawImage(tempCanvas, 0, 0, canvas.width, canvas.height);
+}
+
+function animate() {
+    interact();
+    step();
+    draw();
+    requestAnimationFrame(animate);
+}
+
+// Event Listeners
+window.addEventListener('resize', () => {
+    resize();
+    resetGrid();
+});
+
+// UI Controls
+dampingSlider.addEventListener('input', (e) => {
+    damping = parseFloat(e.target.value);
+    dampingVal.textContent = damping.toFixed(3);
+});
+
+speedSlider.addEventListener('input', (e) => {
+    waveSpeedSq = parseFloat(e.target.value);
+    speedVal.textContent = waveSpeedSq.toFixed(2);
+});
+
+resetBtn.addEventListener('click', resetGrid);
+
+gridToggle.addEventListener('change', (e) => {
+    showGrid = e.target.checked;
+});
+
+toggleUiBtn.addEventListener('click', () => {
+    controlsDiv.classList.add('hidden-ui');
+    headerDiv.classList.add('hidden-ui');
+    showUiBtn.classList.remove('hidden');
+});
+
+showUiBtn.addEventListener('click', () => {
+    controlsDiv.classList.remove('hidden-ui');
+    headerDiv.classList.remove('hidden-ui');
+    showUiBtn.classList.add('hidden');
+});
+
+// Input Handling
+function updateMouse(x, y) {
+    mouse.x = x;
+    mouse.y = y;
+}
+
+canvas.addEventListener('mousedown', (e) => {
+    mouse.isDown = true;
+    updateMouse(e.clientX, e.clientY);
+});
+window.addEventListener('mouseup', () => {
+    mouse.isDown = false;
+});
+canvas.addEventListener('mousemove', (e) => {
+    updateMouse(e.clientX, e.clientY);
+});
+
+// Touch support
+canvas.addEventListener('touchstart', (e) => {
+    e.preventDefault();
+    mouse.isDown = true;
+    updateMouse(e.touches[0].clientX, e.touches[0].clientY);
+}, { passive: false });
+
+window.addEventListener('touchend', () => {
+    mouse.isDown = false;
+});
+
+canvas.addEventListener('touchmove', (e) => {
+    e.preventDefault(); 
+    updateMouse(e.touches[0].clientX, e.touches[0].clientY);
+}, { passive: false });
+
+
+// Start
+init();
+
+</script>
+</body>
+</html>

@@ -1,0 +1,503 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
+    <title>ガボールパッチ マッチング (サイズ最大化)</title>
+    <script src="https://cdn.tailwindcss.com"></script>
+    <style>
+        body {
+            font-family: 'Helvetica Neue', Arial, sans-serif;
+            background-color: #808080; 
+            color: white;
+            user-select: none;
+            -webkit-user-select: none;
+            overflow: hidden;
+            height: 100vh;
+            width: 100vw;
+            display: flex;
+            align-items: center;
+            justify-content: center;
+            margin: 0;
+            padding: 0;
+        }
+
+        .app-container {
+            display: flex;
+            flex-direction: row;
+            width: 100%;
+            height: 100%;
+            /* 余白を極力減らす */
+            padding: 8px 16px 8px 8px;
+            gap: 12px;
+            align-items: center;
+            justify-content: center;
+        }
+
+        .info-panel {
+            display: flex;
+            flex-direction: column;
+            justify-content: center;
+            align-items: flex-start;
+            /* パネル幅を少しスリムに */
+            min-width: 150px;
+            max-width: 200px;
+            height: 90%;
+            gap: 16px;
+            z-index: 10;
+        }
+
+        .game-board-container {
+            flex-grow: 1;
+            display: flex;
+            align-items: center;
+            justify-content: center;
+            height: 100%;
+            width: 100%;
+            /* はみ出し防止 */
+            overflow: hidden; 
+        }
+
+        .game-board {
+            display: grid;
+            grid-template-columns: repeat(6, 1fr);
+            grid-template-rows: repeat(4, 1fr);
+            gap: 5px; /* 隙間を詰めてカードを大きく */
+            
+            /* 【重要】高さ基準でサイズを最大化する */
+            /* 画面高さの96%を使い、アスペクト比6:4で幅を決める */
+            height: 96vh;
+            aspect-ratio: 6 / 4;
+            
+            /* ただし、幅がコンテナを超えてしまう場合は幅基準に縮小する */
+            max-width: 100%;
+            max-height: 100%; /* 安全策 */
+        }
+
+        @media (orientation: portrait) {
+            .app-container {
+                flex-direction: column;
+                gap: 8px;
+                padding: 10px;
+            }
+            .info-panel {
+                flex-direction: row;
+                width: 100%;
+                height: auto;
+                justify-content: space-between;
+                align-items: center;
+                min-width: auto;
+                max-width: none;
+                padding-bottom: 5px;
+            }
+            .game-board {
+                grid-template-columns: repeat(4, 1fr);
+                grid-template-rows: repeat(6, 1fr);
+                aspect-ratio: 4 / 6;
+                /* 縦持ち時は幅基準で最大化 */
+                width: 96vw;
+                height: auto;
+                max-height: 75vh;
+            }
+            .info-panel h1 { font-size: 1.2rem; margin-bottom: 0; }
+            .info-panel p { display: none; }
+            .restart-btn-text { display: none; }
+        }
+
+        .card {
+            width: 100%;
+            height: 100%;
+            background-color: #808080; 
+            border-radius: 6px;
+            cursor: pointer;
+            position: relative;
+            overflow: hidden;
+            transition: transform 0.1s ease;
+            box-shadow: none;
+            border: none;
+        }
+
+        .card:active {
+            transform: scale(0.95);
+        }
+
+        .card canvas {
+            display: block;
+            width: 100%;
+            height: 100%;
+            pointer-events: none;
+            border-radius: 6px; 
+            /* キャンバスの描画が引き伸ばされないようにCSSでフィットさせる */
+            object-fit: cover;
+        }
+
+        .card.is-selected {
+            box-shadow: 0 0 10px 2px rgba(59, 130, 246, 0.9);
+            z-index: 20;
+            transform: scale(0.96);
+            /* 選択時に青い枠線を内側につけて、よりはっきりさせる */
+            border: 2px solid #3b82f6; 
+        }
+
+        .card.is-matched {
+            opacity: 0.3;
+            cursor: default;
+            filter: grayscale(100%);
+            transform: scale(0.95);
+            border: none;
+        }
+        
+        .card.is-matched::after {
+            content: "✓";
+            position: absolute;
+            top: 50%;
+            left: 50%;
+            transform: translate(-50%, -50%);
+            color: #4ade80;
+            font-size: 2rem; /* チェックマークも大きく */
+            font-weight: bold;
+            opacity: 1;
+        }
+
+        @keyframes shake {
+            0%, 100% { transform: translateX(0); }
+            25% { transform: translateX(-3px); }
+            75% { transform: translateX(3px); }
+        }
+
+        .card.is-error {
+            animation: shake 0.3s ease-in-out;
+            box-shadow: 0 0 10px 2px rgba(239, 68, 68, 0.9);
+            z-index: 20;
+            border: 2px solid #ef4444;
+        }
+
+        .stats-box {
+            background-color: rgba(255, 255, 255, 0.1);
+            backdrop-filter: blur(4px);
+            padding: 10px 16px;
+            border-radius: 12px;
+            border: 1px solid rgba(255,255,255,0.2);
+            width: 100%;
+        }
+
+        .modal {
+            background-color: rgba(0, 0, 0, 0.85);
+            transition: opacity 0.3s ease;
+            backdrop-filter: blur(8px);
+        }
+        
+        .modal.hidden {
+            opacity: 0;
+            pointer-events: none;
+        }
+    </style>
+</head>
+<body>
+
+    <div class="app-container">
+        
+        <div class="info-panel">
+            <div>
+                <h1 class="text-xl md:text-2xl font-bold text-white mb-1 drop-shadow-md leading-tight">ガボール<br>マッチ</h1>
+                <p class="text-gray-300 text-xs opacity-80 mt-1">角度 × 本数(微差)</p>
+            </div>
+
+            <div class="stats-box flex flex-col gap-2">
+                <div class="flex justify-between items-center">
+                    <span class="text-gray-300 text-xs font-bold uppercase tracking-wider">残り</span>
+                    <span id="pairs-left" class="text-xl font-mono font-bold text-indigo-300">12</span>
+                </div>
+                <div class="w-full h-px bg-white/20"></div>
+                <div class="flex justify-between items-center">
+                    <span class="text-gray-300 text-xs font-bold uppercase tracking-wider">TIME</span>
+                    <span id="timer" class="text-xl font-mono font-bold text-white">00:00</span>
+                </div>
+            </div>
+            
+            <button onclick="initGame()" class="w-full bg-indigo-600 hover:bg-indigo-500 text-white font-bold py-3 px-4 rounded-xl shadow-lg transition active:scale-95 flex justify-center items-center gap-2 border border-indigo-400/30">
+                <svg xmlns="http://www.w3.org/2000/svg" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"><path d="M3 12a9 9 0 1 0 9-9 9.75 9.75 0 0 0-6.74-2.74L3 12"/></svg>
+                <span class="restart-btn-text">再挑戦</span>
+            </button>
+        </div>
+
+        <div class="game-board-container">
+            <div id="game-board" class="game-board"></div>
+        </div>
+
+    </div>
+
+    <!-- Win Modal -->
+    <div id="win-modal" class="modal hidden fixed inset-0 flex items-center justify-center z-50 p-4">
+        <div class="bg-white rounded-2xl p-8 shadow-2xl max-w-sm w-full text-center transform scale-100 transition-transform text-gray-800 border border-gray-200">
+            <div class="w-16 h-16 bg-green-100 rounded-full flex items-center justify-center mx-auto mb-4 shadow-inner">
+                <svg class="w-8 h-8 text-green-600" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="3" d="M5 13l4 4L19 7"></path></svg>
+            </div>
+            <h2 class="text-3xl font-bold text-gray-800 mb-2">CLEAR!</h2>
+            <p class="text-gray-500 text-sm mb-6 font-medium">素晴らしい集中力です</p>
+            
+            <div class="bg-gray-50 rounded-xl p-5 mb-6 border border-gray-100">
+                <div class="flex justify-between items-center">
+                    <span class="text-gray-500 text-sm font-bold uppercase tracking-wide">Time</span>
+                    <span id="final-time" class="font-mono text-2xl font-bold text-indigo-600">00:00</span>
+                </div>
+            </div>
+
+            <button onclick="closeModalAndRestart()" class="w-full bg-indigo-600 hover:bg-indigo-700 text-white font-bold py-3.5 px-4 rounded-xl transition shadow-lg active:scale-95 text-lg">
+                もう一度遊ぶ
+            </button>
+        </div>
+    </div>
+
+    <script>
+        /**
+         * Gabor Patch Generator
+         */
+        function drawGabor(canvas, angleDeg, frequency, sigma = 16) {
+            const ctx = canvas.getContext('2d');
+            const width = canvas.width;
+            const height = canvas.height;
+            
+            const imageData = ctx.createImageData(width, height);
+            const data = imageData.data;
+            
+            const angleRad = (angleDeg * Math.PI) / 180;
+            const cosA = Math.cos(angleRad);
+            const sinA = Math.sin(angleRad);
+            
+            const cx = width / 2;
+            const cy = height / 2;
+
+            for (let y = 0; y < height; y++) {
+                for (let x = 0; x < width; x++) {
+                    const dx = x - cx;
+                    const dy = y - cy;
+                    
+                    const rx = dx * cosA + dy * sinA;
+                    
+                    const gauss = Math.exp(-(dx*dx + dy*dy) / (2 * sigma * sigma));
+                    const grating = Math.cos(2 * Math.PI * frequency * rx);
+                    
+                    const val = 128 + 127 * grating * gauss;
+                    
+                    const index = (y * width + x) * 4;
+                    
+                    data[index] = val;
+                    data[index + 1] = val;
+                    data[index + 2] = val;
+                    data[index + 3] = 255;
+                }
+            }
+            ctx.putImageData(imageData, 0, 0);
+        }
+
+        // --- Game Logic ---
+
+        const state = {
+            selectedCards: [], 
+            matchedCount: 0,
+            isLocked: false,
+            timer: null,
+            seconds: 0,
+            isPlaying: false
+        };
+
+        const config = {
+            pairs: 12, // 4x6 grid = 24 cards
+            angles: [0, 22.5, 45, 67.5, 90, 112.5],
+            frequencies: [0.04, 0.05] 
+        };
+
+        const boardElement = document.getElementById('game-board');
+        const pairsLeftElement = document.getElementById('pairs-left');
+        const timerElement = document.getElementById('timer');
+        const modalElement = document.getElementById('win-modal');
+
+        function formatTime(seconds) {
+            const m = Math.floor(seconds / 60).toString().padStart(2, '0');
+            const s = (seconds % 60).toString().padStart(2, '0');
+            return `${m}:${s}`;
+        }
+
+        function startTimer() {
+            stopTimer();
+            state.seconds = 0;
+            state.timer = setInterval(() => {
+                state.seconds++;
+                timerElement.textContent = formatTime(state.seconds);
+            }, 1000);
+        }
+
+        function stopTimer() {
+            if (state.timer) {
+                clearInterval(state.timer);
+                state.timer = null;
+            }
+        }
+
+        function shuffle(array) {
+            for (let i = array.length - 1; i > 0; i--) {
+                const j = Math.floor(Math.random() * (i + 1));
+                [array[i], array[j]] = [array[j], array[i]];
+            }
+            return array;
+        }
+
+        function createCardElement(cardData, index) {
+            const card = document.createElement('div');
+            card.className = 'card';
+            card.dataset.index = index;
+            card.dataset.angle = cardData.angle;
+            card.dataset.freq = cardData.frequency;
+
+            const canvas = document.createElement('canvas');
+            canvas.width = 120; // 内部解像度を少しUP
+            canvas.height = 120;
+            
+            drawGabor(canvas, cardData.angle, cardData.frequency, 20);
+            card.appendChild(canvas);
+
+            card.addEventListener('click', () => handleCardClick(index));
+
+            return card;
+        }
+
+        function initGame() {
+            state.selectedCards = [];
+            state.matchedCount = 0;
+            state.isLocked = false;
+            state.isPlaying = true;
+            
+            pairsLeftElement.textContent = config.pairs;
+            timerElement.textContent = '00:00';
+            
+            modalElement.classList.add('hidden');
+            modalElement.classList.remove('opacity-100');
+            
+            boardElement.innerHTML = '';
+
+            startTimer();
+
+            let deck = [];
+            
+            config.angles.forEach(angle => {
+                config.frequencies.forEach(freq => {
+                    deck.push({ angle: angle, frequency: freq });
+                    deck.push({ angle: angle, frequency: freq });
+                });
+            });
+
+            deck = shuffle(deck);
+
+            deck.forEach((cardData, index) => {
+                const cardEl = createCardElement(cardData, index);
+                boardElement.appendChild(cardEl);
+            });
+        }
+
+        function handleCardClick(index) {
+            if (state.isLocked) return;
+            
+            const card = boardElement.children[index];
+            
+            if (card.classList.contains('is-matched')) return;
+            
+            if (state.selectedCards.includes(index)) {
+                card.classList.remove('is-selected');
+                state.selectedCards = state.selectedCards.filter(i => i !== index);
+                return;
+            }
+
+            card.classList.add('is-selected');
+            state.selectedCards.push(index);
+
+            if (state.selectedCards.length === 2) {
+                checkForMatch();
+            }
+        }
+
+        function checkForMatch() {
+            state.isLocked = true;
+            const [idx1, idx2] = state.selectedCards;
+            const card1 = boardElement.children[idx1];
+            const card2 = boardElement.children[idx2];
+            
+            const a1 = parseFloat(card1.dataset.angle);
+            const f1 = parseFloat(card1.dataset.freq);
+            
+            const a2 = parseFloat(card2.dataset.angle);
+            const f2 = parseFloat(card2.dataset.freq);
+
+            const angleMatch = Math.abs(a1 - a2) < 0.01;
+            const freqMatch = Math.abs(f1 - f2) < 0.001;
+
+            if (angleMatch && freqMatch) {
+                setTimeout(() => {
+                    handleMatch(card1, card2);
+                }, 150);
+            } else {
+                setTimeout(() => {
+                    handleMismatch(card1, card2);
+                }, 300);
+            }
+        }
+
+        function handleMatch(card1, card2) {
+            card1.classList.remove('is-selected');
+            card2.classList.remove('is-selected');
+            card1.style.border = 'none'; // マッチしたら枠線消去
+            card2.style.border = 'none';
+            
+            card1.classList.add('is-matched');
+            card2.classList.add('is-matched');
+
+            state.selectedCards = [];
+            state.matchedCount++;
+            
+            pairsLeftElement.textContent = config.pairs - state.matchedCount;
+
+            state.isLocked = false;
+
+            if (state.matchedCount === config.pairs) {
+                endGame();
+            }
+        }
+
+        function handleMismatch(card1, card2) {
+            card1.classList.add('is-error');
+            card2.classList.add('is-error');
+
+            setTimeout(() => {
+                card1.classList.remove('is-selected', 'is-error');
+                card2.classList.remove('is-selected', 'is-error');
+                // 枠線リセット
+                card1.style.border = '';
+                card2.style.border = '';
+                
+                state.selectedCards = [];
+                state.isLocked = false;
+            }, 500);
+        }
+
+        function endGame() {
+            stopTimer();
+            state.isPlaying = false;
+            
+            document.getElementById('final-time').textContent = formatTime(state.seconds);
+
+            setTimeout(() => {
+                modalElement.classList.remove('hidden');
+                void modalElement.offsetWidth;
+                modalElement.classList.remove('opacity-0');
+            }, 600);
+        }
+
+        function closeModalAndRestart() {
+            initGame();
+        }
+
+        window.addEventListener('DOMContentLoaded', initGame);
+
+    </script>
+</body>
+</html>

@@ -1,0 +1,468 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
+    <title>マクスウェルの悪魔 - Maxwell's Demon</title>
+    <script src="https://cdn.tailwindcss.com"></script>
+    <style>
+        body {
+            margin: 0;
+            overflow: hidden;
+            background-color: #050505;
+            font-family: 'Courier New', Courier, monospace;
+            touch-action: none;
+        }
+        #gameCanvas {
+            position: absolute;
+            top: 0;
+            left: 0;
+            z-index: 1;
+        }
+        #ui-layer {
+            position: absolute;
+            top: 0;
+            left: 0;
+            width: 100%;
+            height: 100%;
+            z-index: 10;
+            pointer-events: none;
+            display: flex;
+            flex-direction: column;
+            justify-content: space-between;
+        }
+        .chamber-info {
+            display: flex;
+            justify-content: space-between;
+            padding: 20px;
+            color: white;
+            text-shadow: 0 0 10px rgba(255, 255, 255, 0.5);
+        }
+        .stat-box {
+            background: rgba(0, 0, 0, 0.6);
+            border: 1px solid rgba(255, 255, 255, 0.2);
+            padding: 10px 20px;
+            border-radius: 8px;
+            text-align: center;
+            backdrop-filter: blur(4px);
+            min-width: 120px;
+        }
+        .temp-value {
+            font-size: 2rem;
+            font-weight: bold;
+        }
+        .hot { color: #ff4d4d; text-shadow: 0 0 10px #ff4d4d; }
+        .cold { color: #4dffff; text-shadow: 0 0 10px #4dffff; }
+        
+        #instruction {
+            position: absolute;
+            bottom: 10%;
+            width: 100%;
+            text-align: center;
+            color: rgba(255, 255, 255, 0.7);
+            font-size: 0.9rem;
+            pointer-events: none;
+            animation: pulse 2s infinite;
+        }
+        
+        #gate-status {
+            position: absolute;
+            top: 50%;
+            left: 50%;
+            transform: translate(-50%, -50%);
+            color: white;
+            font-size: 0.8rem;
+            opacity: 0.5;
+            pointer-events: none;
+        }
+
+        @keyframes pulse {
+            0% { opacity: 0.4; }
+            50% { opacity: 1; }
+            100% { opacity: 0.4; }
+        }
+    </style>
+</head>
+<body>
+
+    <div id="ui-layer">
+        <div class="chamber-info">
+            <div class="stat-box">
+                <div class="text-xs uppercase tracking-widest text-gray-400">LEFT TEMP</div>
+                <div id="temp-left" class="temp-value">0</div>
+                <div id="count-left" class="text-xs text-gray-500 mt-1">N: 0</div>
+            </div>
+            <div class="stat-box">
+                <div class="text-xs uppercase tracking-widest text-gray-400">RIGHT TEMP</div>
+                <div id="temp-right" class="temp-value">0</div>
+                <div id="count-right" class="text-xs text-gray-500 mt-1">N: 0</div>
+            </div>
+        </div>
+        
+        <div id="instruction">
+            TAP & HOLD TO OPEN GATE<br>
+            <span class="text-xs">画面長押しでゲート開放 / 離すと閉鎖</span>
+        </div>
+    </div>
+
+    <div id="gate-status">LOCKED</div>
+
+    <canvas id="gameCanvas"></canvas>
+
+    <script>
+        const canvas = document.getElementById('gameCanvas');
+        const ctx = canvas.getContext('2d');
+        const uiLeftTemp = document.getElementById('temp-left');
+        const uiRightTemp = document.getElementById('temp-right');
+        const uiLeftCount = document.getElementById('count-left');
+        const uiRightCount = document.getElementById('count-right');
+        const gateStatus = document.getElementById('gate-status');
+
+        let width, height;
+        let particles = [];
+        let isGateOpen = false;
+        
+        // Physics Settings
+        const PHYSICS_SUBSTEPS = 4; // Number of physics updates per frame
+        const PARTICLE_COUNT = 40;
+        const MIN_SPEED = 1;
+        const MAX_SPEED = 8;
+        const PARTICLE_RADIUS_BASE = 4;
+        const GATE_HEIGHT_RATIO = 0.15;
+        
+        function randomRange(min, max) {
+            return Math.random() * (max - min) + min;
+        }
+
+        function getSpeedColor(speed) {
+            const t = Math.min(Math.max((speed - MIN_SPEED) / (MAX_SPEED - MIN_SPEED), 0), 1);
+            const hue = 200 - (t * 200);
+            return `hsl(${hue}, 100%, 60%)`;
+        }
+
+        class Particle {
+            constructor() {
+                this.reset();
+            }
+
+            reset() {
+                // Determine side first
+                this.side = Math.random() < 0.5 ? 'left' : 'right';
+
+                // Spawn well within the room to avoid initial wall sticking
+                const safeMargin = PARTICLE_RADIUS_BASE * 4;
+                if (this.side === 'left') {
+                    this.x = randomRange(safeMargin, (width / 2) - safeMargin);
+                } else {
+                    this.x = randomRange((width / 2) + safeMargin, width - safeMargin);
+                }
+                
+                this.y = randomRange(safeMargin, height - safeMargin);
+                
+                const speed = randomRange(MIN_SPEED, MAX_SPEED);
+                const angle = Math.random() * Math.PI * 2;
+                
+                this.vx = Math.cos(angle) * speed;
+                this.vy = Math.sin(angle) * speed;
+                this.updateProperties();
+            }
+
+            updateProperties() {
+                this.speed = Math.sqrt(this.vx * this.vx + this.vy * this.vy);
+                this.radius = PARTICLE_RADIUS_BASE + (this.speed * 0.3);
+                this.color = getSpeedColor(this.speed);
+            }
+
+            draw() {
+                ctx.beginPath();
+                ctx.arc(this.x, this.y, this.radius, 0, Math.PI * 2);
+                ctx.fillStyle = this.color;
+                ctx.shadowBlur = 10;
+                ctx.shadowColor = this.color;
+                ctx.fill();
+                ctx.shadowBlur = 0;
+            }
+        }
+
+        // --- Core Physics Logic ---
+
+        function updatePhysics() {
+            // Run physics multiple times per frame for stability (Sub-stepping)
+            const subSteps = PHYSICS_SUBSTEPS;
+            
+            for (let step = 0; step < subSteps; step++) {
+                // 1. Move and Wall Bounce
+                particles.forEach(p => {
+                    // Apply velocity (scaled by substeps)
+                    p.x += p.vx / subSteps;
+                    p.y += p.vy / subSteps;
+
+                    // Outer Wall Collisions
+                    if (p.x - p.radius < 0) {
+                        p.x = p.radius;
+                        if (p.vx < 0) p.vx *= -1;
+                    }
+                    if (p.x + p.radius > width) {
+                        p.x = width - p.radius;
+                        if (p.vx > 0) p.vx *= -1;
+                    }
+                    if (p.y - p.radius < 0) {
+                        p.y = p.radius;
+                        if (p.vy < 0) p.vy *= -1;
+                    }
+                    if (p.y + p.radius > height) {
+                        p.y = height - p.radius;
+                        if (p.vy > 0) p.vy *= -1;
+                    }
+
+                    // --- Central Partition Logic ---
+                    const centerX = width / 2;
+                    const gateHalfHeight = (height * GATE_HEIGHT_RATIO) / 2;
+                    const gateTop = (height / 2) - gateHalfHeight;
+                    const gateBottom = (height / 2) + gateHalfHeight;
+                    const inGateZone = p.y > gateTop && p.y < gateBottom;
+                    const canPass = isGateOpen && inGateZone;
+
+                    if (p.side === 'left') {
+                        // Check if hitting right wall (center)
+                        if (p.x + p.radius > centerX) {
+                            if (canPass) {
+                                // Allow movement. If fully crossed, switch side.
+                                if (p.x > centerX) {
+                                    p.side = 'right';
+                                }
+                            } else {
+                                // Bounce back left
+                                // Force position out of wall
+                                p.x = centerX - p.radius;
+                                // Only flip velocity if moving towards wall (right)
+                                if (p.vx > 0) p.vx *= -1;
+                            }
+                        }
+                    } else if (p.side === 'right') {
+                        // Check if hitting left wall (center)
+                        if (p.x - p.radius < centerX) {
+                            if (canPass) {
+                                // Allow movement. If fully crossed, switch side.
+                                if (p.x < centerX) {
+                                    p.side = 'left';
+                                }
+                            } else {
+                                // Bounce back right
+                                // Force position out of wall
+                                p.x = centerX + p.radius;
+                                // Only flip velocity if moving towards wall (left)
+                                if (p.vx < 0) p.vx *= -1;
+                            }
+                        }
+                    }
+                });
+
+                // 2. Particle-Particle Collisions
+                for (let i = 0; i < particles.length; i++) {
+                    for (let j = i + 1; j < particles.length; j++) {
+                        resolveCollision(particles[i], particles[j]);
+                    }
+                }
+            }
+        }
+
+        function resolveCollision(p1, p2) {
+            const dx = p2.x - p1.x;
+            const dy = p2.y - p1.y;
+            const distSq = dx * dx + dy * dy;
+            const minDist = p1.radius + p2.radius;
+
+            if (distSq < minDist * minDist) {
+                const distance = Math.sqrt(distSq);
+                
+                // If they are on different sides and the gate is closed (or not in gate zone),
+                // they are physically separated by the wall, so IGNORE collision.
+                // This prevents "ghost" interactions through the wall.
+                if (p1.side !== p2.side) {
+                    const gateHalfHeight = (height * GATE_HEIGHT_RATIO) / 2;
+                    const gateTop = (height / 2) - gateHalfHeight;
+                    const gateBottom = (height / 2) + gateHalfHeight;
+                    
+                    const p1InGate = p1.y > gateTop && p1.y < gateBottom;
+                    const p2InGate = p2.y > gateTop && p2.y < gateBottom;
+
+                    if (!isGateOpen || !p1InGate || !p2InGate) {
+                        return;
+                    }
+                }
+
+                // Normal / Tangent Vectors
+                const nx = dx / distance;
+                const ny = dy / distance;
+
+                // Resolve Overlap (Separation)
+                const overlap = (minDist - distance) / 2;
+                
+                // Simple separation
+                p1.x -= overlap * nx;
+                p1.y -= overlap * ny;
+                p2.x += overlap * nx;
+                p2.y += overlap * ny;
+
+                // Elastic Collision Response
+                const v1n = p1.vx * nx + p1.vy * ny;
+                const v2n = p2.vx * nx + p2.vy * ny;
+
+                // Swap normal velocities (assuming equal mass)
+                const v1nFinal = v2n;
+                const v2nFinal = v1n;
+
+                const dv1n = v1nFinal - v1n;
+                const dv2n = v2nFinal - v2n;
+
+                p1.vx += dv1n * nx;
+                p1.vy += dv1n * ny;
+                p2.vx += dv2n * nx;
+                p2.vy += dv2n * ny;
+
+                // Update visual properties immediately
+                p1.updateProperties();
+                p2.updateProperties();
+            }
+        }
+
+        // --- Main Loop ---
+
+        function init() {
+            resize();
+            particles = [];
+            
+            // Spawn particles
+            for(let i=0; i<PARTICLE_COUNT; i++) {
+                particles.push(new Particle());
+            }
+            
+            animate();
+        }
+
+        function resize() {
+            width = window.innerWidth;
+            height = window.innerHeight;
+            canvas.width = width;
+            canvas.height = height;
+        }
+
+        function updateStats() {
+            let leftEnergy = 0;
+            let leftCount = 0;
+            let rightEnergy = 0;
+            let rightCount = 0;
+
+            particles.forEach(p => {
+                const energy = p.speed * p.speed;
+                // Use the tracked 'side' property for accurate stats
+                if (p.side === 'left') {
+                    leftEnergy += energy;
+                    leftCount++;
+                } else {
+                    rightEnergy += energy;
+                    rightCount++;
+                }
+            });
+
+            const leftTemp = leftCount > 0 ? (leftEnergy / leftCount).toFixed(1) : 0;
+            const rightTemp = rightCount > 0 ? (rightEnergy / rightCount).toFixed(1) : 0;
+
+            uiLeftTemp.innerText = leftTemp;
+            uiRightTemp.innerText = rightTemp;
+            uiLeftCount.innerText = `N: ${leftCount}`;
+            uiRightCount.innerText = `N: ${rightCount}`;
+
+            uiLeftTemp.className = "temp-value " + (parseFloat(leftTemp) > parseFloat(rightTemp) ? "hot" : "cold");
+            uiRightTemp.className = "temp-value " + (parseFloat(rightTemp) > parseFloat(leftTemp) ? "hot" : "cold");
+        }
+
+        function animate() {
+            // 1. Physics Step
+            updatePhysics();
+
+            // 2. Render Step
+            // Clear with trail effect
+            ctx.fillStyle = 'rgba(5, 5, 5, 0.25)';
+            ctx.fillRect(0, 0, width, height);
+
+            // Draw Wall lines
+            const centerX = width / 2;
+            const gateHalfHeight = (height * GATE_HEIGHT_RATIO) / 2;
+            
+            ctx.strokeStyle = '#333';
+            ctx.lineWidth = 4;
+            
+            // Top segment
+            ctx.beginPath();
+            ctx.moveTo(centerX, 0);
+            ctx.lineTo(centerX, (height / 2) - gateHalfHeight);
+            ctx.stroke();
+
+            // Bottom segment
+            ctx.beginPath();
+            ctx.moveTo(centerX, height);
+            ctx.lineTo(centerX, (height / 2) + gateHalfHeight);
+            ctx.stroke();
+
+            // Gate Visual
+            if (!isGateOpen) {
+                ctx.strokeStyle = '#ff0055'; // Closed
+                ctx.shadowColor = '#ff0055';
+                ctx.shadowBlur = 15;
+                ctx.beginPath();
+                ctx.moveTo(centerX, (height / 2) - gateHalfHeight);
+                ctx.lineTo(centerX, (height / 2) + gateHalfHeight);
+                ctx.stroke();
+                ctx.shadowBlur = 0;
+            } else {
+                ctx.strokeStyle = '#00ffaa'; // Open
+                ctx.shadowColor = '#00ffaa';
+                ctx.shadowBlur = 15;
+                ctx.beginPath();
+                ctx.setLineDash([5, 10]);
+                ctx.moveTo(centerX, (height / 2) - gateHalfHeight);
+                ctx.lineTo(centerX, (height / 2) + gateHalfHeight);
+                ctx.stroke();
+                ctx.setLineDash([]);
+                ctx.shadowBlur = 0;
+            }
+
+            // Draw Particles
+            particles.forEach(p => p.draw());
+
+            // UI
+            updateStats();
+
+            requestAnimationFrame(animate);
+        }
+
+        // Input Handling
+        function openGate(e) {
+            if(e.cancelable) e.preventDefault();
+            isGateOpen = true;
+            gateStatus.innerText = "OPEN";
+            gateStatus.style.color = "#00ffaa";
+            gateStatus.style.textShadow = "0 0 10px #00ffaa";
+        }
+
+        function closeGate(e) {
+            if(e.cancelable) e.preventDefault();
+            isGateOpen = false;
+            gateStatus.innerText = "LOCKED";
+            gateStatus.style.color = "white";
+            gateStatus.style.textShadow = "none";
+        }
+
+        window.addEventListener('mousedown', openGate);
+        window.addEventListener('mouseup', closeGate);
+        window.addEventListener('touchstart', openGate, {passive: false});
+        window.addEventListener('touchend', closeGate, {passive: false});
+        window.addEventListener('resize', resize);
+
+        init();
+
+    </script>
+</body>
+</html>
